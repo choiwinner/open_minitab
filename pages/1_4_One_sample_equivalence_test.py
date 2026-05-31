@@ -167,6 +167,87 @@ layout = html.Div(
                 ], style={'flex': '1'}),
             ], style={'display': 'flex'})
         ], style={'padding': '20px', 'backgroundColor': '#f8f9fa', 'borderRadius': '8px', 'border': '1px solid #e9ecef', 'marginBottom': '30px'}),
+        # 4. 히스토그램 및 시각화 설정 영역
+        html.Div([
+            html.H4("📊 히스토그램 및 시각화 설정", style={'fontWeight': 'bold', 'borderBottom': '1px solid #ccc', 'paddingBottom': '5px', 'marginBottom': '15px'}),
+            
+            # 가로 배치를 위한 레이아웃
+            html.Div([
+                # 왼쪽: 계급 구간 설정
+                html.Div([
+                    html.Label("계급 구간 설정:", style={'fontWeight': 'bold', 'marginBottom': '10px', 'display': 'block'}),
+                    
+                    html.Div([
+                        html.Span("구간 방식: ", style={'marginRight': '10px'}),
+                        dcc.RadioItems(
+                            id='one-equiv-bin-mode',
+                            options=[
+                                {'label': ' 자동 생성 (Auto)', 'value': 'auto'},
+                                {'label': ' 사용자 지정 (Custom)', 'value': 'custom'}
+                            ],
+                            value='auto',
+                            labelStyle={'display': 'inline-block', 'marginRight': '15px', 'cursor': 'pointer'},
+                            style={'display': 'inline-block'}
+                        )
+                    ], style={'marginBottom': '10px'}),
+                    
+                    html.Div([
+                        html.Div([
+                            html.Span("계급 최소값 (Min): ", style={'display': 'inline-block', 'width': '120px', 'marginRight': '10px'}),
+                            dcc.Input(
+                                id='one-equiv-bin-min',
+                                type='number',
+                                placeholder="자동 (비워둠)",
+                                disabled=True,
+                                style={'width': '110px', 'padding': '5px', 'borderRadius': '4px', 'border': '1px solid #ccc'}
+                            )
+                        ], style={'marginBottom': '8px'}),
+                        
+                        html.Div([
+                            html.Span("계급 최대값 (Max): ", style={'display': 'inline-block', 'width': '120px', 'marginRight': '10px'}),
+                            dcc.Input(
+                                id='one-equiv-bin-max',
+                                type='number',
+                                placeholder="자동 (비워둠)",
+                                disabled=True,
+                                style={'width': '110px', 'padding': '5px', 'borderRadius': '4px', 'border': '1px solid #ccc'}
+                            )
+                        ], style={'marginBottom': '8px'}),
+                        
+                        html.Div([
+                            html.Span("계급 개수 (Bins): ", style={'display': 'inline-block', 'width': '120px', 'marginRight': '10px'}),
+                            dcc.Input(
+                                id='one-equiv-bin-count',
+                                type='number',
+                                value=10,
+                                min=2,
+                                step=1,
+                                disabled=True,
+                                style={'width': '110px', 'padding': '5px', 'borderRadius': '4px', 'border': '1px solid #ccc'}
+                            ),
+                            html.Span(" (2 이상의 정수)", style={'fontSize': '12px', 'color': '#666', 'marginLeft': '5px'})
+                        ])
+                    ])
+                ], style={'width': '48%', 'display': 'inline-block', 'verticalAlign': 'top'}),
+                
+                # 오른쪽: Y축 스케일 설정
+                html.Div([
+                    html.Label("Y축 스케일 (척도) 설정:", style={'fontWeight': 'bold', 'marginBottom': '10px', 'display': 'block'}),
+                    
+                    html.Div([
+                        dcc.RadioItems(
+                            id='one-equiv-y-mode',
+                            options=[
+                                {'label': ' 확률 밀도 (Probability Density)', 'value': 'density'},
+                                {'label': ' 계급별 표본수 / 빈도수 (Frequency Count)', 'value': 'count'}
+                            ],
+                            value='density',
+                            labelStyle={'display': 'block', 'marginBottom': '10px', 'cursor': 'pointer'}
+                        )
+                    ])
+                ], style={'width': '48%', 'display': 'inline-block', 'verticalAlign': 'top', 'marginLeft': '4%'})
+            ])
+        ], style={'backgroundColor': '#ffffff', 'padding': '20px', 'borderRadius': '6px', 'border': '1px solid #e0e0e0', 'marginBottom': '25px'}),
 
         # 분석 실행 버튼
         html.Button(
@@ -193,6 +274,40 @@ layout = html.Div(
                 ]),
                 html.Div(id='one-equiv-results-output', style={'marginTop': '20px', 'padding': '20px', 'backgroundColor': '#f9f9f9', 'borderRadius': '5px', 'border': '1px solid #eee'}),
                 dcc.Graph(id='one-equiv-plot-graph', style={'marginTop': '20px'}),
+                
+                # 그래프 하단 용어 설명 카드
+                html.Div([
+                    html.H5("📘 그래프 용어 및 분석 의미 설명", style={'fontWeight': 'bold', 'color': '#0056b3', 'marginBottom': '10px'}),
+                    html.Ul([
+                        html.Li([
+                            html.B("동등성 신뢰구간 (Equivalence CI): "),
+                            "표본 평균(수집된 데이터의 평균)과 비교 대상 목표값(Target)의 차이(표본 평균 - 목표값)가 통계적으로 존재할 수 있는 범위입니다. 본 분석에서는 유의수준 ",
+                            html.Span("α", style={'fontStyle': 'italic'}),
+                            "에 대해 ",
+                            html.Span("(1 - 2α) × 100%"),
+                            " 신뢰구간을 사용합니다 (예: α=0.05인 경우 90% 신뢰구간)."
+                        ], style={'marginBottom': '8px'}),
+                        html.Li([
+                            html.B("동등성 한계 범위 (Equivalence Limits): "),
+                            "비교 대상과의 차이가 '실질적으로 차이가 없다'고 임상적/기술적으로 인정할 수 있는 오차 범위입니다. 동등성 하한 한계와 상한 한계로 구성되며, 이 범위 내에 신뢰구간이 들어와야 동등성이 입증됩니다."
+                        ], style={'marginBottom': '8px'}),
+                        html.Li([
+                            html.B("동등성 판정 기준 (Pass / Fail): "),
+                            html.Ul([
+                                html.Li([
+                                    html.B("동등성 입증 성공 (Pass): "),
+                                    "동등성 신뢰구간이 동등성 한계 범위 내에 ",
+                                    html.B("완전히 포함", style={'color': 'green'}),
+                                    "되는 경우입니다."
+                                ], style={'listStyleType': 'circle', 'marginBottom': '4px'}),
+                                html.Li([
+                                    html.B("동등성 입증 실패 (Fail): "),
+                                    "신뢰구간이 동등성 한계 범위를 벗어나거나 일부라도 포함되지 않는 경우입니다."
+                                ], style={'listStyleType': 'circle'})
+                            ])
+                        ])
+                    ], style={'paddingLeft': '20px', 'lineHeight': '1.6', 'fontSize': '14px', 'color': '#444'})
+                ], style={'marginTop': '20px', 'padding': '20px', 'backgroundColor': '#f8f9fa', 'borderRadius': '8px', 'border': '1px solid #e9ecef', 'marginBottom': '30px'}),
                 
                 # 검정력 분석 영역 (2_2_Two_samples_equivalence_test.py 패턴 적용)
                 html.Hr(style={'marginTop': '45px', 'marginBottom': '40px'}),
@@ -293,9 +408,14 @@ def render_diff_inputs_one_sample(count):
      State('one-equiv-alpha-slider', 'value'),
      State('one-equiv-limit-mode', 'value'),
      State('one-equiv-lower-limit', 'value'),
-     State('one-equiv-upper-limit', 'value')]
+     State('one-equiv-upper-limit', 'value'),
+     State('one-equiv-bin-mode', 'value'),
+     State('one-equiv-bin-min', 'value'),
+     State('one-equiv-bin-max', 'value'),
+     State('one-equiv-bin-count', 'value'),
+     State('one-equiv-y-mode', 'value')]
 )
-def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit_mode, lower_input, upper_input):
+def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit_mode, lower_input, upper_input, bin_mode, bin_min, bin_max, bin_count, y_mode):
     if n_clicks == 0 or not data_str:
         fig = go.Figure()
         fig.update_layout(title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.")
@@ -371,13 +491,9 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
     ci_lower = mean_diff - t_crit * se
     ci_upper = mean_diff + t_crit * se
 
-    # 미니탭 스타일 동등성 CI 표기용 값 변환 (양수 차이 시 하한 0, 음수 차이 시 상한 0)
-    if mean_diff >= 0:
-        ci_lower_display = 0.0
-        ci_upper_display = ci_upper
-    else:
-        ci_lower_display = ci_lower
-        ci_upper_display = 0.0
+    # 실제 계산된 신뢰구간 값을 표시용 변수에 대입
+    ci_lower_display = ci_lower
+    ci_upper_display = ci_upper
 
     # 동등성 여부 판정
     is_equivalent = (ci_lower > lower_limit) and (ci_upper < upper_limit)
@@ -502,20 +618,95 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
         rows=2, cols=2,
         subplot_titles=(
             "히스토그램 (Normal Fit)", "정규 확률도 (Q-Q Plot)",
-            "표본 데이터 박스 플롯 (Box Plot)", f"동등성 도표 ({ci_percent:.0f}% 동등성 CI vs 한계선)"
+            "표본 데이터 박스 플롯 (Box Plot)", f"동등성 도표 ({ci_percent:.0f}% CI)"
         ),
         vertical_spacing=0.18,
         horizontal_spacing=0.12
     )
 
     # (1, 1) 히스토그램
-    fig.add_trace(go.Histogram(x=data, name='표본 분포', histnorm='probability density', marker_color='#007BFF', opacity=0.7), row=1, col=1)
-    if sd > 0:
-        x_curve = np.linspace(data.min() - sd, data.max() + sd, 150)
-        y_curve = stats.norm.pdf(x_curve, mean, sd)
-        fig.add_trace(go.Scatter(x=x_curve, y=y_curve, mode='lines', name='정규분포 곡선', line=dict(color='red', width=2)), row=1, col=1)
-    fig.update_yaxes(title_text="밀도 (Density)", row=1, col=1)
-    fig.update_xaxes(title_text="측정값", row=1, col=1)
+    # 계급 구간 결정
+    if bin_mode == 'custom':
+        bin_min_val = float(bin_min) if bin_min is not None else np.min(data)
+        bin_max_val = float(bin_max) if bin_max is not None else np.max(data)
+        bin_count_val = int(bin_count) if bin_count is not None and int(bin_count) >= 2 else 10
+        bin_edges = np.linspace(bin_min_val, bin_max_val, bin_count_val + 1)
+    else:
+        # auto 모드
+        _, bin_edges = np.histogram(data, bins='auto')
+        
+    bin_width = bin_edges[1] - bin_edges[0]
+    bin_centers = bin_edges[:-1] + bin_width / 2
+
+    # 각 계급의 실제 빈도수 계산
+    counts, _ = np.histogram(data, bins=bin_edges)
+
+    # 데이터 분포에 따른 X축 영역 계산 (계급 구간 범위 및 Target, 동등성 한계선 고려하여 여유 확보)
+    hist_x_min = min(target_val + lower_limit, np.min(data), bin_edges[0])
+    hist_x_max = max(target_val + upper_limit, np.max(data), bin_edges[-1])
+    hist_span = hist_x_max - hist_x_min
+    hist_margin = hist_span * 0.15 if hist_span > 0 else 1.0
+    hist_x_range = [hist_x_min - hist_margin, hist_x_max + hist_margin]
+    x_curve = np.linspace(hist_x_range[0], hist_x_range[1], 150)
+    
+    y_curve = stats.norm.pdf(x_curve, mean, sd) if sd > 0 else np.zeros_like(x_curve)
+
+    if y_mode == 'count':
+        scale_factor = n * bin_width
+        y_curve = y_curve * scale_factor
+        
+        # go.Bar 추가 (빈도수)
+        fig.add_trace(go.Bar(
+            x=bin_centers,
+            y=counts,
+            width=[bin_width] * len(bin_centers),
+            name='데이터 분포 (빈도수)',
+            marker=dict(color='#d1ecf1', line=dict(color='#0056b3', width=1.5)),
+            opacity=0.85,
+            text=[str(c) if c > 0 else "" for c in counts],
+            textposition='outside',
+            textfont=dict(size=9, color='#555555'),
+            customdata=np.vstack((bin_edges[:-1], bin_edges[1:], counts)).T,
+            hovertemplate="계급 구간: [%{customdata[0]:.4f}, %{customdata[1]:.4f})<br>빈도수: %{customdata[2]:d}<extra></extra>"
+        ), row=1, col=1)
+    else:
+        # 확률 밀도 계산
+        density, _ = np.histogram(data, bins=bin_edges, density=True)
+        
+        # go.Bar 추가 (확률 밀도)
+        fig.add_trace(go.Bar(
+            x=bin_centers,
+            y=density,
+            width=[bin_width] * len(bin_centers),
+            name='데이터 분포 (확률밀도)',
+            marker=dict(color='#d1ecf1', line=dict(color='#0056b3', width=1.5)),
+            opacity=0.85,
+            text=[f"{d:.2f}" if d > 0 else "" for d in density],
+            textposition='outside',
+            textfont=dict(size=9, color='#555555'),
+            customdata=np.vstack((bin_edges[:-1], bin_edges[1:], counts)).T,
+            hovertemplate="계급 구간: [%{customdata[0]:.4f}, %{customdata[1]:.4f})<br>밀도: %{y:.4f}<br>빈도수: %{customdata[2]:d}<extra></extra>"
+        ), row=1, col=1)
+
+    # 정규분포 곡선 추가
+    fig.add_trace(go.Scatter(
+        x=x_curve,
+        y=y_curve,
+        mode='lines',
+        name='정규분포 곡선',
+        line=dict(color='#0056b3', width=2)
+    ), row=1, col=1)
+
+    # Target 수직선 추가
+    fig.add_vline(x=target_val, line_color="#28a745", line_width=1.5, row=1, col=1,
+                  annotation=dict(text=f"Target\n({target_val:.4f})", font=dict(color="#28a745", size=9),
+                                  yref="paper", y=0.95, yanchor="top", textangle=0))
+
+    if y_mode == 'count':
+        fig.update_yaxes(title_text="빈도수 (Count)", row=1, col=1)
+    else:
+        fig.update_yaxes(title_text="밀도 (Density)", row=1, col=1)
+    fig.update_xaxes(title_text="측정값", range=hist_x_range, row=1, col=1)
 
     # (1, 2) Q-Q Plot
     if n >= 2:
@@ -550,15 +741,18 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
         name=f'{ci_percent:.0f}% 동등성 CI'
     ), row=2, col=2)
     
-    # 상한/하한 수직 점선 추가
+    # 동등성 한계 수직 점선 추가 (그래프 위에 가로로 표시)
     fig.add_vline(x=lower_limit, line_dash="dash", line_color="red", row=2, col=2,
-                  annotation=dict(text=f"하한 ({lower_limit:.4f})", font=dict(color="red", size=10), textangle=-90, yshift=20))
+                  annotation=dict(text=f"동등성 하한 한계\n({lower_limit:.4f})", font=dict(color="red", size=9),
+                                  yref="paper", y=1.06, yanchor="bottom", textangle=0))
     fig.add_vline(x=upper_limit, line_dash="dash", line_color="red", row=2, col=2,
-                  annotation=dict(text=f"상한 ({upper_limit:.4f})", font=dict(color="red", size=10), textangle=-90, yshift=20))
+                  annotation=dict(text=f"동등성 상한 한계\n({upper_limit:.4f})", font=dict(color="red", size=9),
+                                  yref="paper", y=1.06, yanchor="bottom", textangle=0))
     
-    # 차이 = 0 기준선 (목표값과 완벽 일치하는 점)
+    # 차이 = 0 기준선 (목표값과 완벽 일치하는 점, 그래프 위에 가로로 표시)
     fig.add_vline(x=0, line_color="black", row=2, col=2,
-                  annotation=dict(text="기준 (차이=0)", font=dict(color="black", size=9), textangle=-90, yshift=-20))
+                  annotation=dict(text="기준 (차이=0)", font=dict(color="black", size=9),
+                                  yref="paper", y=1.06, yanchor="bottom", textangle=0))
 
     # X축 범위 계산 (여유있게 설정)
     all_vals = [lower_limit, upper_limit, ci_lower_display, ci_upper_display, 0.0, mean_diff]
@@ -757,3 +951,15 @@ def download_one_equiv_report_image(n_clicks, component_dict):
             os.remove(output_name)
             return dcc.send_bytes(content, "1_sample_equivalence_test_report.png")
     return None
+
+
+# --- 콜백: 계급 구간 설정 모드에 따른 인풋 활성화/비활성화 처리 ---
+@dash.callback(
+    [Output('one-equiv-bin-min', 'disabled'),
+     Output('one-equiv-bin-max', 'disabled'),
+     Output('one-equiv-bin-count', 'disabled')],
+    Input('one-equiv-bin-mode', 'value')
+)
+def toggle_one_equiv_bin_inputs(mode):
+    is_disabled = (mode == 'auto')
+    return is_disabled, is_disabled, is_disabled
