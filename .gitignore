@@ -1,0 +1,31 @@
+# Python 바이트코드 및 캐시
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# 가상환경 (uv / venv)
+.venv/
+venv/
+env/
+ENV/
+
+# 런타임 캐시 및 임시 업로드 폴더
+cache/
+file_system_backend/
+*.db
+*.sqlite3
+
+# 백업 파일 및 임시 테스트 노트북
+*_bk
+*.bak
+*.tmp
+*.swp
+.ipynb_checkpoints/
+*.ipynb
+
+# IDE 및 운영체제 생성 파일
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

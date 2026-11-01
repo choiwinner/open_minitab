@@ -13,7 +13,7 @@ import tempfile
 import re
 from html2image import Html2Image
 
-register_page(__name__)
+register_page(__name__, name="2-Sample 동등성 검정", title="2-Sample 동등성 검정")
 
 # minitab url : https://support.minitab.com/ko-kr/minitab/help-and-how-to/statistics/power-and-sample-size/how-to/equivalence-tests/power-and-sample-size-for-2-sample-equivalence-test/interpret-the-results/all-statistics-and-graphs/
 
@@ -111,6 +111,13 @@ layout = html.Div(
                style={'textAlign': 'center', 'color': '#555'}),
 
         html.Div([
+            html.Button("📋 샘플 데이터 불러오기", id="equiv2-sample-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'marginRight': '8px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#f8fafc', 'cursor': 'pointer', 'fontWeight': '600'}),
+            html.Button("🗑️ 초기화", id="equiv2-clear-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#fff', 'cursor': 'pointer'}),
+        ], style={'marginBottom': '10px'}),
+
+        html.Div([
             html.Div([
                 html.Label("데이터 1 (Sample 1):", style={'fontWeight': 'bold', 'marginBottom': '5px'}),
                 dcc.Textarea(id='equiv-data-input-area-1', placeholder="예:\n10.2\n11.5\n9.8\n...",
@@ -187,6 +194,23 @@ layout = html.Div(
     ]
 )
 
+@dash.callback(
+    Output('equiv-data-input-area-1', 'value'),
+    Output('equiv-data-input-area-2', 'value'),
+    Input('equiv2-sample-btn', 'n_clicks'),
+    Input('equiv2-clear-btn', 'n_clicks'),
+    prevent_initial_call=True
+)
+def fill_equiv2_sample(_s, _c):
+    trig = dash.ctx.triggered_id
+    if trig == 'equiv2-sample-btn':
+        s1 = "\n".join(["10.12", "10.05", "9.94", "10.08", "10.15", "9.98", "10.02", "10.11", "9.96", "10.04", "10.07", "10.01"])
+        s2 = "\n".join(["10.08", "9.99", "10.04", "10.11", "9.95", "10.02", "10.06", "9.97", "10.09", "10.01", "10.03", "9.98"])
+        return s1, s2
+    if trig == 'equiv2-clear-btn':
+        return "", ""
+    return dash.no_update, dash.no_update
+
 @dash.callback(Output('power-sd-input', 'value'), Input('equiv-analysis-results-store', 'data'))
 def update_power_sd(analysis_data):
     if analysis_data and 'pooled_sd' in analysis_data: return round(analysis_data['pooled_sd'], 4)
@@ -206,17 +230,26 @@ def render_diff_inputs(count):
 )
 def update_equivalence_analysis(n_clicks, data_str1, data_str2, lower_limit, upper_limit, alpha):
     if n_clicks == 0 or not (data_str1 and data_str2):
-        fig = go.Figure(); fig.update_layout(title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.")
+        fig = go.Figure()
+        fig.update_layout(
+            title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            height=160,
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font={'color': '#888'},
+            xaxis={'visible': False},
+            yaxis={'visible': False}
+        )
         return fig, "분석 대기 중...", None, {'display': 'none'}, None
 
     if lower_limit is None or upper_limit is None or lower_limit >= upper_limit:
-        return go.Figure(), html.Div("오류: 동등성 하한은 상한보다 작아야 합니다.", style={'color': 'red'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 동등성 하한은 상한보다 작아야 합니다.", style={'color': 'red'}), None, {'display': 'none'}, None
 
     def parse_data(s): return np.array([float(l.strip()) for l in s.strip().split('\n') if l.strip()])
     try: d1, d2 = parse_data(data_str1), parse_data(data_str2)
-    except: return go.Figure(), html.Div("오류: 숫자 데이터만 입력하세요.", style={'color': 'red'}), None, {'display': 'none'}, None
+    except: return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 숫자 데이터만 입력하세요.", style={'color': 'red'}), None, {'display': 'none'}, None
 
-    if len(d1) < 2 or len(d2) < 2: return go.Figure(), html.Div("오류: 각 샘플에 2개 이상의 데이터가 필요합니다.", style={'color': 'red'}), None, {'display': 'none'}, None
+    if len(d1) < 2 or len(d2) < 2: return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 각 샘플에 2개 이상의 데이터가 필요합니다.", style={'color': 'red'}), None, {'display': 'none'}, None
 
     n1, n2 = len(d1), len(d2)
     m1, m2 = np.mean(d1), np.mean(d2)
@@ -261,8 +294,8 @@ def update_equivalence_analysis(n_clicks, data_str1, data_str2, lower_limit, upp
         f.add_trace(go.Scatter(x=res[0][0], y=res[0][1], mode='markers', marker_color=col, showlegend=False), row=r, col=2)
         f.add_trace(go.Scatter(x=res[0][0], y=res[1][0]*res[0][0]+res[1][1], mode='lines', line=dict(color='red', dash='dash'), showlegend=False), row=r, col=2)
     add_std_plots(fig, d1, 1, "Sample 1", "#007BFF"); add_std_plots(fig, d2, 2, "Sample 2", "#28A745")
-    df_box = pd.DataFrame({'Val': np.concatenate([d1, d2]), 'Grp': ['S1']*n1 + ['S2']*n2})
-    for t in px.box(df_box, x='Grp', y='Val', color='Grp', color_discrete_map={'S1':'#007BFF', 'S2':'#28A745'}).data: fig.add_trace(t, row=3, col=1)
+    fig.add_trace(go.Box(y=d1, name='S1', marker_color='#007BFF', boxpoints='outliers'), row=3, col=1)
+    fig.add_trace(go.Box(y=d2, name='S2', marker_color='#28A745', boxpoints='outliers'), row=3, col=1)
     fig.add_trace(go.Scatter(x=[mean_diff], y=["평균 차이"], error_x=dict(type='data', symmetric=False, array=[ci_upper-mean_diff], arrayminus=[mean_diff-ci_lower], thickness=3, color='#007BFF'), mode='markers+text', text=[f" 차이: {mean_diff:.4f}"], textposition="top center", marker=dict(size=12, color='#007BFF')), row=3, col=2)
     fig.add_vline(x=lower_limit, line_dash="dash", line_color="red", row=3, col=2); fig.add_vline(x=upper_limit, line_dash="dash", line_color="red", row=3, col=2); fig.add_vline(x=0, line_color="black", row=3, col=2)
     fig.update_layout(height=1000, title_text="2표본 동등성 분석 결과", showlegend=False)
@@ -277,9 +310,12 @@ def update_equivalence_analysis(n_clicks, data_str1, data_str2, lower_limit, upp
      State('equiv-lower-limit', 'value'), State('equiv-upper-limit', 'value'), State('equiv-significance-level-input', 'value'), State('equiv-analysis-results-store', 'data')]
 )
 def run_power_calculation(n_clicks, input_sd, differences, target_power, lower, upper, alpha, analysis_data):
-    if n_clicks == 0: return go.Figure(), ""
+    if n_clicks == 0:
+        empty_p = go.Figure()
+        empty_p.update_layout(height=100, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis={'visible': False}, yaxis={'visible': False})
+        return empty_p, ""
     sd = input_sd if input_sd else (analysis_data['pooled_sd'] if analysis_data else None)
-    if sd is None or lower is None or upper is None or target_power is None: return go.Figure(), html.Div("오류: 필요한 정보가 부족합니다.", style={'color': 'red'})
+    if sd is None or lower is None or upper is None or target_power is None: return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 필요한 정보가 부족합니다.", style={'color': 'red'})
     
     results = []
     for diff in differences:
@@ -288,7 +324,7 @@ def run_power_calculation(n_clicks, input_sd, differences, target_power, lower, 
         actual_power = calculate_tost_power(n_req, diff, sd, alpha, lower, upper)
         results.append({'Diff': diff, 'N': n_req, 'Target': target_power, 'Actual': actual_power})
     
-    if not results: return go.Figure(), html.Div("오류: 유효한 차이값을 입력하세요.", style={'color': 'red'})
+    if not results: return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 유효한 차이값을 입력하세요.", style={'color': 'red'})
     
     # Method Summary
     method_div = html.Div([

@@ -34,7 +34,7 @@ def component_to_html(d):
     children = props.get('children')
     return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
 
-register_page(__name__)
+register_page(__name__, name="Paired t 검정", title="Paired t 검정")
 
 # 앱 레이아웃 정의
 layout = html.Div(
@@ -52,6 +52,13 @@ layout = html.Div(
             "쌍으로 이루어진 두 데이터 열(column)을 각각 붙여넣으세요. 두 데이터의 개수는 반드시 같아야 합니다.",
             style={'textAlign': 'center', 'color': '#555'}
         ),
+
+        html.Div([
+            html.Button("📋 샘플 데이터 불러오기", id="paired-sample-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'marginRight': '8px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#f8fafc', 'cursor': 'pointer', 'fontWeight': '600'}),
+            html.Button("🗑️ 초기화", id="paired-clear-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#fff', 'cursor': 'pointer'}),
+        ], style={'marginBottom': '10px'}),
 
         # 데이터 입력을 위한 텍스트 영역 (두 개)
         html.Div([
@@ -151,6 +158,25 @@ layout = html.Div(
     ]
 )
 
+# 콜백 0: 샘플 데이터 불러오기 및 초기화
+@dash.callback(
+    Output('paired-data-input-area-1', 'value'),
+    Output('paired-data-input-area-2', 'value'),
+    Input('paired-sample-btn', 'n_clicks'),
+    Input('paired-clear-btn', 'n_clicks'),
+    prevent_initial_call=True
+)
+def fill_paired_sample_example(_s, _c):
+    trig = dash.ctx.triggered_id
+    if trig == 'paired-sample-btn':
+        s1 = "\n".join(["52.4", "51.8", "53.1", "52.9", "51.5", "52.2", "53.5", "52.0", "52.7", "51.9", "52.6", "53.0"])
+        s2 = "\n".join(["51.9", "51.1", "52.5", "52.3", "51.0", "51.8", "52.8", "51.5", "52.1", "51.4", "52.0", "52.3"])
+        return s1, s2
+    if trig == 'paired-clear-btn':
+        return "", ""
+    return dash.no_update, dash.no_update
+
+
 # 콜백: 버튼 클릭 시 그래프 및 통계 업데이트
 @dash.callback(
     [Output('paired-normality-plot-graph', 'figure'),
@@ -169,6 +195,10 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
         empty_fig = go.Figure()
         empty_fig.update_layout(
             title="두 데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            height=160,
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font={'color': '#888'},
             xaxis={'visible': False},
             yaxis={'visible': False},
             annotations=[{
@@ -176,7 +206,7 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
                 'xref': 'paper',
                 'yref': 'paper',
                 'showarrow': False,
-                'font': {'size': 16, 'color': '#888'}
+                'font': {'size': 15, 'color': '#888'}
             }]
         )
         return empty_fig, "분석 대기 중...", None, {'display': 'none'}
@@ -197,19 +227,19 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
         data2 = parse_data(data_string_2, "Sample 2")
     except ValueError as e:
         error_fig = go.Figure()
-        error_fig.update_layout(title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
         return error_fig, html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 대응표본 t-검정을 위해 두 샘플의 크기가 같아야 함
     if len(data1) != len(data2):
         error_fig = go.Figure()
-        error_fig.update_layout(title="데이터 개수 불일치", annotations=[{'text': '대응표본 t-검정을 위해 두 데이터의 개수가 같아야 합니다.', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 개수 불일치", annotations=[{'text': '대응표본 t-검정을 위해 두 데이터의 개수가 같아야 합니다.', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 두 데이터의 개수가 일치하지 않습니다. (데이터 1: {len(data1)}개, 데이터 2: {len(data2)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 최소 2개 이상의 데이터 쌍 필요
     if len(data1) < 2:
         error_fig = go.Figure()
-        error_fig.update_layout(title="데이터 부족", annotations=[{'text': '분석을 위해 2개 이상의 데이터 쌍이 필요합니다.', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '분석을 위해 2개 이상의 데이터 쌍이 필요합니다.', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 2개 이상의 데이터 쌍이 필요합니다. (현재 {len(data1)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 유의수준 파싱
@@ -221,7 +251,7 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
             raise ValueError("유의수준은 0과 1 사이여야 합니다.")
     except (ValueError, TypeError) as e:
         error_fig = go.Figure()
-        error_fig.update_layout(title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     conf_level_float = round((1 - alpha_level_float) * 100, 1)
@@ -234,20 +264,18 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
     df = n - 1
     sem_diff = stats.sem(differences)
 
-    # 차이(differences)에 대한 정규성 검정
+    # 차이(differences)에 대한 정규성 검정 (정규성 미충족 시에도 중단하지 않고 경고 표시 후 비모수 검정 병행)
     shapiro_p = None
     shapiro_conclusion = "N < 3 이므로 Shapiro-Wilk 검정을 생략합니다."
     shapiro_conclusion_style = {'color': 'gray', 'fontStyle': 'italic'}
     if n >= 3:
         shapiro_stat, shapiro_p = stats.shapiro(differences)
         if shapiro_p > alpha_level_float:
-            shapiro_conclusion = f"P-value ({shapiro_p:.3f}) > α ({alpha_level_float}) 이므로, 데이터의 차이는 정규분포를 따릅니다."
+            shapiro_conclusion = f"P-value ({shapiro_p:.4f}) > α ({alpha_level_float}) 이므로, 데이터의 차이는 정규분포 가정을 만족합니다."
             shapiro_conclusion_style = {'color': 'green', 'fontWeight': 'bold'}
         else:
-            error_fig = go.Figure()
-            error_fig.update_layout(title="정규성 검정 실패", annotations=[{'text': f'데이터의 차이가 정규분포를 따르지 않습니다 (p={shapiro_p:.4f}).', 'showarrow': False}])
-            error_message = html.Div(f"오류: 데이터의 차이가 정규분포를 따르지 않아 분석을 중단합니다 (Shapiro-Wilk p-value: {shapiro_p:.4f}). 대응표본 t-검정은 차이의 정규성을 가정합니다.", style={'color': 'red', 'fontWeight': 'bold'})
-            return error_fig, error_message, None, {'display': 'none'}
+            shapiro_conclusion = f"⚠️ 주의: P-value ({shapiro_p:.4f}) ≤ α ({alpha_level_float}) 이므로 차이의 정규성 가정이 충족되지 않습니다. 하단 Wilcoxon 부호순위 비모수 검정 결과를 함께 참고하세요."
+            shapiro_conclusion_style = {'color': '#d97706', 'fontWeight': 'bold'}
 
     # --- Paired t-Test ---
 
@@ -261,6 +289,38 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
     
     # Perform paired t-test using scipy.stats.ttest_rel
     t_stat, t_p_value = stats.ttest_rel(data1, data2, alternative=alternative_hypothesis)
+
+    # 비모수 Wilcoxon 부호순위 검정 수행
+    wilcox_p = np.nan
+    nonzero_diffs = differences[differences != 0]
+    if len(nonzero_diffs) >= 1:
+        try:
+            wilcox_p = float(stats.wilcoxon(nonzero_diffs, alternative=alternative_hypothesis).pvalue)
+        except Exception:
+            pass
+
+    # 관측 효과크기 기준 검정력(Power) 및 필요 쌍 수(N) 계산
+    effect_dz = abs(mean_diff) / std_diff if std_diff > 0 else 0.0
+    obs_power_p, req_n80_p, req_n90_p = np.nan, None, None
+    if effect_dz > 1e-6:
+        def calc_paired_power(n_val):
+            df_v = n_val - 1
+            nc = effect_dz * np.sqrt(n_val)
+            if alternative_hypothesis == 'two-sided':
+                t_c = stats.t.ppf(1.0 - alpha_level_float / 2.0, df_v)
+                return float(1.0 - stats.nct.cdf(t_c, df_v, nc) + stats.nct.cdf(-t_c, df_v, nc))
+            else:
+                t_c = stats.t.ppf(1.0 - alpha_level_float, df_v)
+                return float(1.0 - stats.nct.cdf(t_c, df_v, nc))
+
+        obs_power_p = calc_paired_power(n)
+        for cand_n in range(2, 2001):
+            pw = calc_paired_power(cand_n)
+            if req_n80_p is None and pw >= 0.80:
+                req_n80_p = cand_n
+            if req_n90_p is None and pw >= 0.90:
+                req_n90_p = cand_n
+                break
 
     # 신뢰구간 계산
     ci_diff = (np.nan, np.nan)
@@ -319,11 +379,21 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
     
     stats_div_children.append(html.Table([
         html.Tr([html.Td("t-Value"), html.Td(f"{t_stat:.3f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-        html.Tr([html.Td("P-Value"), html.Td(f"{t_p_value:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+        html.Tr([html.Td("Paired t-검정 P-Value"), html.Td(f"{t_p_value:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
         html.Tr([html.Td("자유도 (DF)"), html.Td(f"{df}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-    ], style={'width': '300px', 'marginTop': '10px'}))
+        html.Tr([html.Td("Wilcoxon 부호순위 P-Value (비모수)"), html.Td(f"{wilcox_p:.4f}" if not np.isnan(wilcox_p) else "-", style={'textAlign': 'right', 'fontWeight': 'bold', 'color': '#0284c7'})]),
+    ], style={'width': '350px', 'marginTop': '10px'}))
 
     stats_div_children.append(html.P(conclusion_text, style=conclusion_style))
+    if not np.isnan(obs_power_p):
+        stats_div_children.append(html.H5("⚡ 검정력 및 필요 표본 크기 (Power & Sample Size)", style={'marginTop': '15px'}))
+        stats_div_children.append(html.P(
+            f"관측된 평균 차이(|d̄| = {abs(mean_diff):.4f}, 효과크기 dz = {effect_dz:.3f}) 기준: "
+            f"현재 검정력 = {obs_power_p*100:.1f}%  |  "
+            f"80% 검정력 필요 쌍 수 N = {req_n80_p if req_n80_p else '2000+'}쌍  |  "
+            f"90% 검정력 필요 쌍 수 N = {req_n90_p if req_n90_p else '2000+'}쌍",
+            style={'color': '#334155', 'fontSize': '14px'}
+        ))
 
     stats_div = html.Div(stats_div_children)
 
@@ -359,15 +429,8 @@ def update_paired_sample_analysis(n_clicks, data_string_1, data_string_2, null_h
     fig.update_xaxes(title_text="이론적 분위수 (Theoretical Quantiles)", row=1, col=2)
 
     # Box Plot for comparing two samples
-    # This is the box plot for Sample 1 and Sample 2, not the differences
-    df_box = pd.DataFrame({
-        'Value': np.concatenate([data1, data2]),
-        'Sample': ['Sample 1'] * len(data1) + ['Sample 2'] * len(data2)
-    })
-    box_fig = px.box(df_box, x='Sample', y='Value', color='Sample',
-                     color_discrete_map={'Sample 1': '#007BFF', 'Sample 2': '#28A745'})
-    for trace in box_fig.data:
-        fig.add_trace(trace, row=2, col=1)
+    fig.add_trace(go.Box(y=data1, name='Sample 1', marker_color='#007BFF', boxpoints='outliers'), row=2, col=1)
+    fig.add_trace(go.Box(y=data2, name='Sample 2', marker_color='#28A745', boxpoints='outliers'), row=2, col=1)
     fig.update_yaxes(title_text="데이터 값", row=2, col=1)
     fig.update_xaxes(title_text="", row=2, col=1)
 

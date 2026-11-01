@@ -12,7 +12,7 @@ import tempfile
 import re
 from html2image import Html2Image
 
-register_page(__name__)
+register_page(__name__, name="1-Sample 동등성 검정", title="1-Sample 동등성 검정")
 
 # --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (디자인 100% 일치용) ---
 def camel_to_kebab(name):
@@ -104,6 +104,12 @@ layout = html.Div(
 
         # 1. 데이터 입력 (1_One_sample_t-test.py 와 동일한 UI 형태)
         html.Div([
+            html.Div([
+                html.Button("📋 샘플 데이터 불러오기", id="one-equiv-sample-btn", n_clicks=0,
+                            style={'padding': '6px 14px', 'marginRight': '8px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#f8fafc', 'cursor': 'pointer', 'fontWeight': '600'}),
+                html.Button("🗑️ 초기화", id="one-equiv-clear-btn", n_clicks=0,
+                            style={'padding': '6px 14px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#fff', 'cursor': 'pointer'}),
+            ], style={'marginBottom': '10px'}),
             html.Label("표본 데이터 입력 (Excel 복사/붙여넣기 지원):", style={'fontWeight': 'bold', 'display': 'block', 'marginBottom': '5px'}),
             html.P("한 줄에 숫자 하나씩 입력하세요. 공백 라인은 무시됩니다.", style={'fontSize': '12px', 'color': '#666', 'marginTop': '0px'}),
             dcc.Textarea(
@@ -395,6 +401,24 @@ def render_diff_inputs_one_sample(count):
     ]
 
 
+# --- 콜백 0: 샘플 데이터 불러오기 및 초기화 ---
+@dash.callback(
+    Output('one-equiv-data-input-area', 'value'),
+    Output('one-equiv-target-value', 'value'),
+    Input('one-equiv-sample-btn', 'n_clicks'),
+    Input('one-equiv-clear-btn', 'n_clicks'),
+    prevent_initial_call=True
+)
+def fill_one_equiv_sample(_s, _c):
+    trig = dash.ctx.triggered_id
+    if trig == 'one-equiv-sample-btn':
+        sample_str = "\n".join(["150.3", "149.7", "150.8", "149.2", "150.5", "150.1", "149.9", "150.4", "149.6", "150.2", "150.6", "149.8", "150.1", "150.3", "149.9"])
+        return sample_str, 150.0
+    if trig == 'one-equiv-clear-btn':
+        return "", 150.0
+    return dash.no_update, dash.no_update
+
+
 # --- 콜백: 1표본 동등성 검정 실행 ---
 @dash.callback(
     [Output('one-equiv-plot-graph', 'figure'),
@@ -418,30 +442,38 @@ def render_diff_inputs_one_sample(count):
 def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit_mode, lower_input, upper_input, bin_mode, bin_min, bin_max, bin_count, y_mode):
     if n_clicks == 0 or not data_str:
         fig = go.Figure()
-        fig.update_layout(title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.")
+        fig.update_layout(
+            title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            height=160,
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font={'color': '#888'},
+            xaxis={'visible': False},
+            yaxis={'visible': False}
+        )
         return fig, "분석 대기 중...", None, {'display': 'none'}, None
 
     # 1. 파라미터 유효성 검사
     if target_val is None:
-        return go.Figure(), html.Div("오류: 목표값을 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 목표값을 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
     if lower_input is None or upper_input is None:
-        return go.Figure(), html.Div("오류: 동등성 상/하한 한계값을 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 동등성 상/하한 한계값을 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
     if lower_input >= upper_input:
-        return go.Figure(), html.Div("오류: 동등성 하한은 상한보다 작아야 합니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 동등성 하한은 상한보다 작아야 합니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
     if limit_mode == 'percent' and target_val == 0:
-        return go.Figure(), html.Div("오류: 목표값이 0일 경우 비율(%) 동등성 한계를 계산할 수 없습니다. 수치 직접 입력 방식을 사용하세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 목표값이 0일 경우 비율(%) 동등성 한계를 계산할 수 없습니다. 수치 직접 입력 방식을 사용하세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
 
     # 2. 데이터 파싱
     try:
         data = np.array([float(line.strip()) for line in data_str.strip().split('\n') if line.strip()])
     except:
-        return go.Figure(), html.Div("오류: 숫자 데이터만 한 줄에 하나씩 올바르게 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 숫자 데이터만 한 줄에 하나씩 올바르게 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
 
     n = len(data)
     if n < 2:
-        return go.Figure(), html.Div(f"오류: 분석을 위해서는 최소 2개 이상의 표본 데이터가 필요합니다. (현재 {n}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(f"오류: 분석을 위해서는 최소 2개 이상의 표본 데이터가 필요합니다. (현재 {n}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}, None
 
-    # 3. 정규성 검정 (Shapiro-Wilk)
+    # 3. 정규성 검정 (Shapiro-Wilk) — 정규성 미충족 시에도 중단하지 않고 경고 표시 후 분석 진행
     shapiro_p = None
     shapiro_conclusion = "표본 크기가 너무 작아(N < 3) 정규성 검정을 진행할 수 없습니다."
     shapiro_style = {'color': 'gray', 'fontStyle': 'italic'}
@@ -451,15 +483,8 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
             shapiro_conclusion = f"정규성 검정 결과 P-Value({shapiro_p:.4f}) > α({alpha}) 이므로, 데이터의 정규성 가정을 만족합니다."
             shapiro_style = {'color': 'green', 'fontWeight': 'bold'}
         else:
-            # 정규성을 만족하지 못할 경우 경고 및 종료
-            err_fig = go.Figure()
-            err_fig.update_layout(title="정규성 가정이 충족되지 않음", annotations=[{'text': f'정규성 가정 실패 (Shapiro-Wilk p={shapiro_p:.4f})', 'showarrow': False}])
-            err_msg = html.Div([
-                html.Span("오류: 데이터의 정규성 가정을 만족하지 않습니다.", style={'fontWeight': 'bold'}),
-                html.P(f"Shapiro-Wilk P-Value: {shapiro_p:.4f} (설정된 유의수준 α={alpha} 이하)"),
-                html.P("동등성 검정은 표본의 정규성을 가정하고 동작합니다. 데이터 분포를 확인해 주세요.")
-            ], style={'color': 'red'})
-            return err_fig, err_msg, None, {'display': 'none'}, None
+            shapiro_conclusion = f"⚠️ 주의: 정규성 검정 결과 P-Value({shapiro_p:.4f}) ≤ α({alpha}) 이므로 정규성 가정이 충족되지 않습니다. 결과 해석에 유의하세요."
+            shapiro_style = {'color': '#d97706', 'fontWeight': 'bold'}
 
     # 4. 통계 계산 진행
     mean = np.mean(data)
@@ -468,10 +493,10 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
     df = n - 1
     mean_diff = mean - target_val
 
-    # 동등성 한계 실측값 변환 (차이값으로 환산)
+    # 동등성 한계 실측값 변환 (차이값으로 환산 — 음수 목표값에서도 하한 < 상한이 유지되도록 abs 적용)
     if limit_mode == 'percent':
-        lower_limit = target_val * (lower_input / 100.0)
-        upper_limit = target_val * (upper_input / 100.0)
+        lower_limit = abs(target_val) * (lower_input / 100.0)
+        upper_limit = abs(target_val) * (upper_input / 100.0)
     else:
         lower_limit = lower_input
         upper_limit = upper_input
@@ -517,8 +542,8 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
         ])
     ], style={'padding': '15px', 'backgroundColor': '#e9ecef', 'borderRadius': '6px', 'marginBottom': '20px'})
 
-    # 8. 최종 결과 해석 텍스트 구성
-    ci_percent = (1.0 - alpha) * 100.0
+    # 8. 최종 결과 해석 텍스트 구성 (TOST 양측 한계 기준 동등성 신뢰구간은 (1 - 2*alpha) * 100%)
+    ci_percent = (1.0 - 2.0 * alpha) * 100.0
     if is_equivalent:
         conclusion_color = 'green'
         conclusion_main = f"동등성 입증 성공 (유의수준 {alpha:.2f}에서 표본 평균은 목표값과 동등합니다.)"
@@ -817,20 +842,22 @@ def run_one_sample_equivalence_test(n_clicks, data_str, target_val, alpha, limit
 )
 def run_one_sample_power_calculation(n_clicks, input_sd, differences, target_power, target_val, alpha, limit_mode, lower_input, upper_input, analysis_data):
     if n_clicks == 0:
-        return go.Figure(), ""
+        empty_p = go.Figure()
+        empty_p.update_layout(height=100, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis={'visible': False}, yaxis={'visible': False})
+        return empty_p, ""
 
     sd = input_sd if input_sd is not None else (analysis_data['sd'] if analysis_data else None)
     if sd is None or sd <= 0:
-        return go.Figure(), html.Div("오류: 유효한 표준편차(SD) 값을 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'})
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 유효한 표준편차(SD) 값을 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'})
     if lower_input is None or upper_input is None:
-        return go.Figure(), html.Div("오류: 동등성 한계값을 먼저 지정해 주세요.", style={'color': 'red', 'fontWeight': 'bold'})
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 동등성 한계값을 먼저 지정해 주세요.", style={'color': 'red', 'fontWeight': 'bold'})
     if target_power is None or not (0.1 <= target_power <= 0.99):
-        return go.Figure(), html.Div("오류: 목표 검정력은 0.1에서 0.99 사이의 값이어야 합니다.", style={'color': 'red', 'fontWeight': 'bold'})
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 목표 검정력은 0.1에서 0.99 사이의 값이어야 합니다.", style={'color': 'red', 'fontWeight': 'bold'})
 
-    # 동등성 범위 한계 환산
+    # 동등성 범위 한계 환산 (음수 목표값 대응)
     if limit_mode == 'percent':
-        lower_limit = target_val * (lower_input / 100.0)
-        upper_limit = target_val * (upper_input / 100.0)
+        lower_limit = abs(target_val) * (lower_input / 100.0)
+        upper_limit = abs(target_val) * (upper_input / 100.0)
     else:
         lower_limit = lower_input
         upper_limit = upper_input
@@ -846,7 +873,7 @@ def run_one_sample_power_calculation(n_clicks, input_sd, differences, target_pow
         results.append({'Diff': diff, 'N': n_req, 'Target': target_power, 'Actual': actual_power})
 
     if not results:
-        return go.Figure(), html.Div("오류: 동등성 한계 범위 내의 유효한 차이값(Difference)을 1개 이상 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'})
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 동등성 한계 범위 내의 유효한 차이값(Difference)을 1개 이상 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'})
 
     # 방법 설명 카드
     method_div = html.Div([

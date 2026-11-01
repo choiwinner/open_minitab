@@ -13,7 +13,7 @@ import re
 import math
 from html2image import Html2Image
 
-register_page(__name__)
+register_page(__name__, name="공정능력 분석 (Cpk)", title="공정능력 분석 (Cpk)")
 
 # --- 헬퍼 함수: 편향 수정 상수 c4(n) 계산 ---
 def get_c4(n):
@@ -322,14 +322,22 @@ layout = html.Div(
 def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mode, th_vg, th_g, th_f, th_p, bin_mode, bin_min, bin_max, bin_count, y_mode):
     if n_clicks == 0 or not data_str:
         fig = go.Figure()
-        fig.update_layout(title="데이터를 입력하고 '공정 능력 분석 실행' 버튼을 클릭하세요.")
+        fig.update_layout(
+            title="데이터를 입력하고 '공정 능력 분석 실행' 버튼을 클릭하세요.",
+            height=160,
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font={'color': '#888'},
+            xaxis={'visible': False},
+            yaxis={'visible': False}
+        )
         return fig, "분석 대기 중...", None, {'display': 'none'}
 
     # 1. 파라미터 기본 검사
     if lsl is None or usl is None:
-        return go.Figure(), html.Div("오류: 규격 하한(LSL)과 상한(USL)을 모두 지정해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 규격 하한(LSL)과 상한(USL)을 모두 지정해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
     if lsl >= usl:
-        return go.Figure(), html.Div("오류: 규격 하한은 규격 상한보다 작아야 합니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 규격 하한은 규격 상한보다 작아야 합니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
     if d_size is None or d_size < 1:
         d_size = 1
 
@@ -337,11 +345,11 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
     try:
         data = np.array([float(line.strip()) for line in data_str.strip().split('\n') if line.strip()])
     except:
-        return go.Figure(), html.Div("오류: 숫자 데이터만 한 줄에 하나씩 올바르게 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 숫자 데이터만 한 줄에 하나씩 올바르게 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     n = len(data)
     if n < 2:
-        return go.Figure(), html.Div(f"오류: 공정 능력 분석을 위해서는 최소 2개 이상의 관측 데이터가 필요합니다. (현재 {n}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(f"오류: 공정 능력 분석을 위해서는 최소 2개 이상의 관측 데이터가 필요합니다. (현재 {n}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 3. 통계 연산
     mean = np.mean(data)
@@ -358,7 +366,7 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
         # 부분군 기준: 합동 표준편차(Pooled SD) 및 c4 보정치 적용
         k = n // d_size
         if k < 1:
-            return go.Figure(), html.Div(f"오류: 전체 데이터 개수({n})가 부분군 크기({d_size})보다 작습니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(f"오류: 전체 데이터 개수({n})가 부분군 크기({d_size})보다 작습니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
         
         variances = []
         for j in range(k):
@@ -368,7 +376,9 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
         
         pooled_var = np.mean(variances)
         pooled_sd = np.sqrt(pooled_var)
-        c4_val = get_c4(d_size)
+        # Minitab 합동 표준편차(Pooled SD) 편향 보정: 전체 군내 자유도 df_within = k * (d_size - 1) 기준 c4(df_within + 1) 적용
+        df_within_capa = k * (d_size - 1)
+        c4_val = get_c4(df_within_capa + 1)
         sd_within = pooled_sd / c4_val
 
     # 4. 공정 능력 지수 연산 (단기: Within / 장기: Overall)

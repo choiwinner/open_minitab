@@ -12,7 +12,7 @@ import tempfile
 import re
 from html2image import Html2Image
 
-register_page(__name__)
+register_page(__name__, name="1-Sample t 검정", title="1-Sample t 검정")
 
 # --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (디자인 100% 일치용) ---
 def camel_to_kebab(name):
@@ -54,6 +54,13 @@ layout = html.Div(
             "데이터 열(column)을 복사한 후, 아래 텍스트 상자에 붙여넣으세요. (숫자만, 한 줄에 하나씩)",
             style={'textAlign': 'center', 'color': '#555'}
         ),
+
+        html.Div([
+            html.Button("📋 샘플 데이터 불러오기", id="home-sample-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'marginRight': '8px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#f8fafc', 'cursor': 'pointer', 'fontWeight': '600'}),
+            html.Button("🗑️ 초기화", id="home-clear-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#fff', 'cursor': 'pointer'}),
+        ], style={'marginBottom': '10px'}),
 
         # 데이터 입력을 위한 텍스트 영역
         dcc.Textarea(
@@ -135,6 +142,24 @@ layout = html.Div(
     ]
 )
 
+# 콜백 0: 샘플 데이터 불러오기 및 초기화
+@dash.callback(
+    Output('home-data-input-area', 'value'),
+    Output('home-hypothesized-mean-input', 'value'),
+    Input('home-sample-btn', 'n_clicks'),
+    Input('home-clear-btn', 'n_clicks'),
+    prevent_initial_call=True
+)
+def fill_one_sample_example(_s, _c):
+    trig = dash.ctx.triggered_id
+    if trig == 'home-sample-btn':
+        sample_str = "\n".join(["10.24", "10.18", "10.35", "10.09", "10.41", "10.22", "10.15", "10.31", "10.28", "10.19", "10.38", "10.12", "10.27", "10.33", "10.21"])
+        return sample_str, 10.0
+    if trig == 'home-clear-btn':
+        return "", None
+    return dash.no_update, dash.no_update
+
+
 # 콜백: 버튼 클릭 시 그래프 및 통계 업데이트
 @dash.callback(
     [Output('home-normality-plot-graph', 'figure'), 
@@ -153,6 +178,10 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
         empty_fig = go.Figure()
         empty_fig.update_layout(
             title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            height=160,
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font={'color': '#888'},
             xaxis={'visible': False},
             yaxis={'visible': False},
             annotations=[{
@@ -160,7 +189,7 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
                 'xref': 'paper',
                 'yref': 'paper',
                 'showarrow': False,
-                'font': {'size': 16, 'color': '#888'}
+                'font': {'size': 15, 'color': '#888'}
             }]
         )
         return empty_fig, "분석 대기 중...", None, {'display': 'none'}
@@ -174,13 +203,13 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
         data = np.array(data)
     except ValueError as e:
         error_fig = go.Figure()
-        error_fig.update_layout(title="입력 오류", annotations=[{'text': f'데이터 파싱 오류: {e}', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'데이터 파싱 오류: {e}', 'showarrow': False}])
         return error_fig, html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # t-검정 및 신뢰구간을 위해 최소 2개 이상의 데이터 필요
     if len(data) < 2:
         error_fig = go.Figure()
-        error_fig.update_layout(title="데이터 부족", annotations=[{'text': '분석을 위해 2개 이상의 데이터가 필요합니다.', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '분석을 위해 2개 이상의 데이터가 필요합니다.', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 2개 이상의 데이터가 필요합니다. (현재 {len(data)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 유의수준 파싱
@@ -192,7 +221,7 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
             raise ValueError("유의수준은 0과 1 사이여야 합니다.")
     except (ValueError, TypeError) as e:
         error_fig = go.Figure()
-        error_fig.update_layout(title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     conf_level_float = round((1 - alpha_level_float) * 100, 1)
@@ -200,6 +229,7 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
     # --- 통계량 계산 ---
     n = len(data)
     mean = np.mean(data)
+    median = float(np.median(data))
     std = np.std(data, ddof=1)
     df = n - 1
     sem = stats.sem(data)
@@ -216,22 +246,20 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
     else:
         ci_note = "N=1 이므로 신뢰구간을 계산할 수 없습니다."
 
-    # Shapiro-Wilk 정규성 검정
+    # Shapiro-Wilk 정규성 검정 (정규성 미충족 시에도 중단하지 않고 경고 표시 후 비모수 검정 병행 제공)
     shapiro_p = None
     shapiro_conclusion = "N < 3 이므로 Shapiro-Wilk 검정을 생략합니다."
     shapiro_conclusion_style = {'color': 'gray', 'fontStyle': 'italic'}
     if n >= 3:
         shapiro_stat, shapiro_p = stats.shapiro(data)
         if shapiro_p > alpha_level_float:
-            shapiro_conclusion = f"P-value ({shapiro_p:.3f}) > α ({alpha_level_float}) 이므로, 데이터는 정규분포를 따릅니다."
+            shapiro_conclusion = f"P-value ({shapiro_p:.4f}) > α ({alpha_level_float}) 이므로, 데이터는 정규분포 가정을 만족합니다."
             shapiro_conclusion_style = {'color': 'green', 'fontWeight': 'bold'}
         else:
-            error_fig = go.Figure()
-            error_fig.update_layout(title="정규성 검정 실패", annotations=[{'text': f'데이터가 정규분포를 따르지 않습니다 (p={shapiro_p:.4f}).', 'showarrow': False}])
-            error_message = html.Div(f"오류: 데이터가 정규분포를 따르지 않아 분석을 중단합니다 (Shapiro-Wilk p-value: {shapiro_p:.4f}). t-검정은 데이터의 정규성을 가정합니다.", style={'color': 'red', 'fontWeight': 'bold'})
-            return error_fig, error_message, None, {'display': 'none'}
+            shapiro_conclusion = f"⚠️ 주의: P-value ({shapiro_p:.4f}) ≤ α ({alpha_level_float}) 이므로 정규성 가정이 충족되지 않습니다. 아래 비모수 검정(Wilcoxon 부호순위 검정) 결과를 함께 참고하세요."
+            shapiro_conclusion_style = {'color': '#d97706', 'fontWeight': 'bold'}
 
-    # 1-Sample t-Test
+    # 1-Sample t-Test & 비모수 Wilcoxon 부호순위 검정 & 표본 크기/검정력 계산
     t_test_results_div = []
     if hypo_mean is not None and str(hypo_mean).strip() != '':
         try:
@@ -249,6 +277,51 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
 
                 t_stat, t_p_value = stats.ttest_1samp(data, hypo_mean_float, alternative=alternative_hypothesis)
 
+                # 비모수 1-표본 Wilcoxon 부호순위 검정 (중앙값 = 가설값)
+                diffs_from_hypo = data - hypo_mean_float
+                nonzero_diffs = diffs_from_hypo[diffs_from_hypo != 0]
+                wilcox_stat, wilcox_p = (np.nan, np.nan)
+                if len(nonzero_diffs) >= 1:
+                    try:
+                        w_res = stats.wilcoxon(nonzero_diffs, alternative=alternative_hypothesis)
+                        wilcox_stat, wilcox_p = float(w_res.statistic), float(w_res.pvalue)
+                    except Exception:
+                        pass
+
+                # 관측 효과크기 기준 검정력(Power) 및 80%/90% 달성 필요 표본 크기(N) 계산
+                effect_d = abs(mean - hypo_mean_float) / std if std > 0 else 0.0
+                power_section = []
+                if effect_d > 1e-6:
+                    def calc_1s_power(n_val):
+                        df_v = n_val - 1
+                        nc = effect_d * np.sqrt(n_val)
+                        if alternative_hypothesis == 'two-sided':
+                            t_c = stats.t.ppf(1.0 - alpha_level_float / 2.0, df_v)
+                            return float(1.0 - stats.nct.cdf(t_c, df_v, nc) + stats.nct.cdf(-t_c, df_v, nc))
+                        else:
+                            t_c = stats.t.ppf(1.0 - alpha_level_float, df_v)
+                            return float(1.0 - stats.nct.cdf(t_c, df_v, nc))
+
+                    obs_power = calc_1s_power(n)
+                    req_n80, req_n90 = None, None
+                    for cand_n in range(2, 2001):
+                        pw = calc_1s_power(cand_n)
+                        if req_n80 is None and pw >= 0.80:
+                            req_n80 = cand_n
+                        if req_n90 is None and pw >= 0.90:
+                            req_n90 = cand_n
+                            break
+                    power_section = [
+                        html.H5("⚡ 검정력 및 필요 표본 크기 (Power & Sample Size)", style={'marginTop': '15px'}),
+                        html.P(
+                            f"관측된 차이(|x̄ - μ₀| = {abs(mean - hypo_mean_float):.4f}, 효과크기 d = {effect_d:.3f}) 기준: "
+                            f"현재 검정력(Power) = {obs_power*100:.1f}%  |  "
+                            f"80% 검정력 필요 샘플 수 N = {req_n80 if req_n80 else '2000+'}개  |  "
+                            f"90% 검정력 필요 샘플 수 N = {req_n90 if req_n90 else '2000+'}개",
+                            style={'color': '#334155', 'fontSize': '14px'}
+                        )
+                    ]
+
                 null_hypo_text_map = {
                     'equal': f"귀무가설 (H₀): 평균 = {hypo_mean_float}",
                     'greater_or_equal': f"귀무가설 (H₀): 평균 ≥ {hypo_mean_float}",
@@ -264,16 +337,18 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
                     conclusion_style = {'color': 'green', 'fontWeight': 'bold', 'marginTop': '10px'}
 
                 t_test_results_div = [
-                    html.H4("1표본 t-검정 결과", style={'marginTop': '20px', 'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+                    html.H4("1표본 t-검정 및 비모수 검정 결과", style={'marginTop': '20px', 'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
                     html.P(null_hypo_text_map[null_hypothesis]),
                     html.P(alt_hypo_text),
                     html.P(f"유의수준 (α): {alpha_level_float}"),
                     html.Table([
                         html.Tr([html.Td("t-Value"), html.Td(f"{t_stat:.3f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-                        html.Tr([html.Td("P-Value"), html.Td(f"{t_p_value:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+                        html.Tr([html.Td("t-검정 P-Value"), html.Td(f"{t_p_value:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
                         html.Tr([html.Td("자유도 (DF)"), html.Td(f"{df}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-                    ], style={'width': '300px', 'marginTop': '10px'}),
-                    html.P(conclusion_text, style=conclusion_style)
+                        html.Tr([html.Td("Wilcoxon 부호순위 P-Value (비모수)"), html.Td(f"{wilcox_p:.4f}" if not np.isnan(wilcox_p) else "-", style={'textAlign': 'right', 'fontWeight': 'bold', 'color': '#0284c7'})]),
+                    ], style={'width': '340px', 'marginTop': '10px'}),
+                    html.P(conclusion_text, style=conclusion_style),
+                    *power_section
                 ]
         except (ValueError, TypeError):
             t_test_results_div = [html.P(f"오류: 가설 평균 '{hypo_mean}'이(가) 올바른 숫자가 아닙니다.", style={'color': 'red'})]
@@ -284,6 +359,7 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
         html.Table([
             html.Tr([html.Td("데이터 개수 (N)"), html.Td(f"{n}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("평균 (Mean)"), html.Td(f"{mean:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+            html.Tr([html.Td("중앙값 (Median)"), html.Td(f"{median:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("표준편차 (StDev)"), html.Td(f"{std:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
         ], style={'width': '300px'}),
 

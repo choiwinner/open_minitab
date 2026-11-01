@@ -34,7 +34,7 @@ def component_to_html(d):
     children = props.get('children')
     return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
 
-register_page(__name__)
+register_page(__name__, name="2-Sample KS 검정", title="2-Sample KS 검정")
 
 # 앱 레이아웃 정의
 layout = html.Div(
@@ -52,6 +52,13 @@ layout = html.Div(
             "두 독립적인 데이터 열(column)을 각각 붙여넣으세요. 두 데이터의 분포가 동일한지 검정합니다.",
             style={'textAlign': 'center', 'color': '#555'}
         ),
+
+        html.Div([
+            html.Button("📋 샘플 데이터 불러오기", id="ks-sample-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'marginRight': '8px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#f8fafc', 'cursor': 'pointer', 'fontWeight': '600'}),
+            html.Button("🗑️ 초기화", id="ks-clear-btn", n_clicks=0,
+                        style={'padding': '6px 14px', 'borderRadius': '6px', 'border': '1px solid #cbd5e1', 'backgroundColor': '#fff', 'cursor': 'pointer'}),
+        ], style={'marginBottom': '10px'}),
 
         # 데이터 입력을 위한 텍스트 영역 (두 개)
         html.Div([
@@ -165,6 +172,25 @@ layout = html.Div(
     ]
 )
 
+# 콜백 0: 샘플 데이터 불러오기 및 초기화
+@dash.callback(
+    Output('ks-data-input-area-1', 'value'),
+    Output('ks-data-input-area-2', 'value'),
+    Input('ks-sample-btn', 'n_clicks'),
+    Input('ks-clear-btn', 'n_clicks'),
+    prevent_initial_call=True
+)
+def fill_ks_sample_example(_s, _c):
+    trig = dash.ctx.triggered_id
+    if trig == 'ks-sample-btn':
+        s1 = "\n".join(["10.2", "11.5", "9.8", "10.6", "10.1", "11.2", "9.9", "10.4", "10.8", "10.3", "11.0", "10.5", "9.7", "10.9", "10.2"])
+        s2 = "\n".join(["11.4", "12.8", "10.9", "13.1", "11.7", "12.5", "11.2", "12.9", "11.8", "12.2", "13.4", "11.6", "12.1", "12.7", "11.9"])
+        return s1, s2
+    if trig == 'ks-clear-btn':
+        return "", ""
+    return dash.no_update, dash.no_update
+
+
 # 콜백: 버튼 클릭 시 그래프 및 통계 업데이트
 @dash.callback(
     [Output('ks-plot-graph', 'figure'),
@@ -184,6 +210,10 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
         empty_fig = go.Figure()
         empty_fig.update_layout(
             title="두 데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            height=160,
+            paper_bgcolor='rgba(0,0,0,0)',
+            plot_bgcolor='rgba(0,0,0,0)',
+            font={'color': '#888'},
             xaxis={'visible': False},
             yaxis={'visible': False},
             annotations=[{
@@ -191,7 +221,7 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
                 'xref': 'paper',
                 'yref': 'paper',
                 'showarrow': False,
-                'font': {'size': 16, 'color': '#888'}
+                'font': {'size': 15, 'color': '#888'}
             }]
         )
         return empty_fig, "분석 대기 중...", None, {'display': 'none'}
@@ -212,13 +242,13 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
         data2 = parse_data(data_string_2, "Sample 2")
     except ValueError as e:
         error_fig = go.Figure()
-        error_fig.update_layout(title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
         return error_fig, html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 최소 1개 이상의 데이터 필요
     if len(data1) < 1 or len(data2) < 1:
         error_fig = go.Figure()
-        error_fig.update_layout(title="데이터 부족", annotations=[{'text': '분석을 위해 각 샘플에 1개 이상의 데이터가 필요합니다.', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '분석을 위해 각 샘플에 1개 이상의 데이터가 필요합니다.', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 각 샘플에 1개 이상의 데이터가 필요합니다. (데이터 1: {len(data1)}개, 데이터 2: {len(data2)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 유의수준 파싱
@@ -230,7 +260,7 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
             raise ValueError("유의수준은 0과 1 사이여야 합니다.")
     except (ValueError, TypeError) as e:
         error_fig = go.Figure()
-        error_fig.update_layout(title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
+        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
         return error_fig, html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 데이터 전처리
@@ -324,14 +354,8 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
     fig.update_xaxes(title_text="데이터 값", row=1, col=1)
 
     # Box Plot for comparing two samples
-    df_box = pd.DataFrame({
-        'Value': np.concatenate([data1_processed, data2_processed]),
-        'Sample': ['Sample 1'] * len(data1_processed) + ['Sample 2'] * len(data2_processed)
-    })
-    box_fig = px.box(df_box, x='Sample', y='Value', color='Sample',
-                     color_discrete_map={'Sample 1': '#007BFF', 'Sample 2': '#28A745'})
-    for trace in box_fig.data:
-        fig.add_trace(trace, row=1, col=2)
+    fig.add_trace(go.Box(y=data1_processed, name='Sample 1', marker_color='#007BFF', boxpoints='outliers'), row=1, col=2)
+    fig.add_trace(go.Box(y=data2_processed, name='Sample 2', marker_color='#28A745', boxpoints='outliers'), row=1, col=2)
     fig.update_yaxes(title_text="데이터 값", row=1, col=2)
     fig.update_xaxes(title_text="", row=1, col=2)
 

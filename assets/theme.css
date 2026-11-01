@@ -1,0 +1,406 @@
+/* =========================================================
+   Open Minitab 전역 레이아웃 · 내비게이션 · 다크 모드 스타일
+   ========================================================= */
+
+html, body {
+  margin: 0;
+  padding: 0;
+  font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", -apple-system, "Segoe UI", sans-serif;
+}
+
+/* ---------- 최상위 테마 변수 정의 ---------- */
+.app-root.theme-light {
+  --app-bg: #f8fafc;
+  --app-surface: #ffffff;
+  --app-surface-sub: #f1f5f9;
+  --app-sidebar-bg: #ffffff;
+  --app-border: #e2e8f0;
+  --app-text: #0f172a;
+  --app-text-muted: #64748b;
+  --app-primary: #2563eb;
+  --app-primary-soft: #eff6ff;
+  --app-hover: #f1f5f9;
+}
+
+.app-root.theme-dark {
+  --app-bg: #0b1120;
+  --app-surface: #1e293b;
+  --app-surface-sub: #0f172a;
+  --app-sidebar-bg: #0f172a;
+  --app-border: #334155;
+  --app-text: #f1f5f9;
+  --app-text-muted: #94a3b8;
+  --app-primary: #3b82f6;
+  --app-primary-soft: rgba(59, 130, 246, 0.18);
+  --app-hover: #1e293b;
+}
+
+.app-root {
+  min-height: 100vh;
+  background-color: var(--app-bg);
+  color: var(--app-text);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* ---------- 좌측 내비게이션 사이드바 ---------- */
+.app-sidebar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 265px;
+  background-color: var(--app-sidebar-bg);
+  border-right: 1px solid var(--app-border);
+  display: flex;
+  flex-direction: column;
+  z-index: 100;
+  box-shadow: 2px 0 12px rgba(0, 0, 0, 0.03);
+}
+
+.app-sidebar-header {
+  padding: 20px 18px 14px;
+  border-bottom: 1px solid var(--app-border);
+}
+
+.app-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-bottom: 14px;
+}
+
+.app-brand-logo {
+  font-size: 1.75rem;
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--app-primary-soft);
+  border-radius: 12px;
+}
+
+.app-brand-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  color: var(--app-text);
+}
+
+.app-brand-sub {
+  font-size: 0.76rem;
+  color: var(--app-text-muted);
+}
+
+/* ---------- 라이트 / 다크 모드 토글 스위치 ---------- */
+.app-theme-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background-color: var(--app-surface-sub);
+  border: 1px solid var(--app-border);
+  border-radius: 10px;
+}
+
+.app-theme-btn {
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--app-text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.app-theme-btn:hover {
+  color: var(--app-text);
+}
+
+.app-theme-btn.active {
+  background-color: var(--app-surface);
+  color: var(--app-primary);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+}
+
+/* ---------- 카테고리별 메뉴 리스트 ---------- */
+.app-nav-container {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 12px 12px 24px;
+}
+
+.app-nav-group {
+  margin-bottom: 14px;
+}
+
+.app-nav-group-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--app-text-muted);
+  padding: 4px 10px;
+  margin-bottom: 3px;
+}
+
+.app-nav-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  text-decoration: none !important;
+  color: var(--app-text) !important;
+  font-size: 0.9rem;
+  font-weight: 500;
+  transition: all 0.14s ease;
+}
+
+.app-nav-link:hover {
+  background-color: var(--app-hover);
+  color: var(--app-primary) !important;
+}
+
+.app-nav-link.active {
+  background-color: var(--app-primary);
+  color: #ffffff !important;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+.app-nav-icon {
+  font-size: 1.05rem;
+  width: 22px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.app-nav-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ---------- 우측 본문 컨텐츠 영역 ---------- */
+.app-content {
+  margin-left: 265px;
+  padding: 28px 32px;
+  min-height: 100vh;
+}
+
+/* ---------- 기본 테이블 스타일 보강 (CDN 미연결 시에도 깔끔하게) ---------- */
+.app-content table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.app-content table th,
+.app-content table td {
+  padding: 8px 12px;
+  border: 1px solid var(--app-border);
+}
+
+.app-content table thead th {
+  background-color: var(--app-surface-sub);
+}
+
+/* =========================================================
+   다크 모드 (.theme-dark) 전용 스타일 오버라이드
+   ========================================================= */
+
+/* 1. Tool Selector (0_Tool_Selector.py) 다크 모드 대응 */
+.theme-dark .ts-page {
+  --ts-primary: #3b82f6;
+  --ts-primary-soft: rgba(59, 130, 246, 0.18);
+  --ts-text: #f1f5f9;
+  --ts-muted: #94a3b8;
+  --ts-border: #334155;
+  --ts-bg: #0f172a;
+}
+
+.theme-dark .ts-panel,
+.theme-dark .ts-option,
+.theme-dark .ts-info-box,
+.theme-dark .ts-search-card,
+.theme-dark .ts-tile,
+.theme-dark .ts-chip,
+.theme-dark .ts-tab {
+  background-color: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.theme-dark .ts-tab.active {
+  background-color: #3b82f6;
+  color: #ffffff;
+  border-color: #3b82f6;
+}
+
+.theme-dark .ts-crumb {
+  background-color: #0f172a;
+  color: #94a3b8;
+}
+
+.theme-dark .ts-crumb.active {
+  background-color: #3b82f6;
+  color: #ffffff;
+}
+
+.theme-dark .ts-option-example {
+  background-color: #0f172a;
+  color: #cbd5e1;
+}
+
+.theme-dark .ts-tip,
+.theme-dark .ts-alert.warning {
+  background-color: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.4);
+  color: #fcd34d;
+}
+
+.theme-dark .ts-alert.info {
+  background-color: rgba(59, 130, 246, 0.15);
+  border-color: rgba(59, 130, 246, 0.4);
+  color: #93c5fd;
+}
+
+.theme-dark .ts-result-head {
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.22) 0%, #0f172a 100%);
+  border-color: #334155;
+}
+
+.theme-dark .ts-result-icon {
+  background-color: #0f172a;
+}
+
+.theme-dark .ts-info-list {
+  color: #cbd5e1;
+}
+
+.theme-dark .ts-btn {
+  background-color: #0f172a;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+
+.theme-dark .ts-btn.outline {
+  background-color: #1e293b;
+  color: #e2e8f0;
+}
+
+.theme-dark .ts-btn.primary {
+  background-color: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.theme-dark .ts-input {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.theme-dark .ts-badge {
+  background-color: #334155;
+  color: #e2e8f0;
+}
+
+/* 2. 개별 통계 분석 페이지 (인라인 스타일 포함) 다크 모드 대응 */
+.theme-dark .app-content h1,
+.theme-dark .app-content h2,
+.theme-dark .app-content h3,
+.theme-dark .app-content h4,
+.theme-dark .app-content h5,
+.theme-dark .app-content label {
+  color: #f1f5f9 !important;
+}
+
+.theme-dark .app-content p,
+.theme-dark .app-content li {
+  color: #cbd5e1 !important;
+}
+
+.theme-dark .app-content .js-plotly-plot {
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.theme-dark .app-content textarea,
+.theme-dark .app-content input[type="text"],
+.theme-dark .app-content input[type="number"] {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+
+/* Dash Dropdown 다크 모드 대응 */
+.theme-dark .Select-control,
+.theme-dark .Select-menu-outer,
+.theme-dark .Select-value-label,
+.theme-dark .Select-input > input {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+
+.theme-dark .VirtualizedSelectOption {
+  background-color: #0f172a !important;
+  color: #f1f5f9 !important;
+}
+
+.theme-dark .VirtualizedSelectFocusedOption {
+  background-color: #1e293b !important;
+}
+
+/* 테이블 및 카드 다크 모드 대응 */
+.theme-dark .app-content table,
+.theme-dark .app-content .table {
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+.theme-dark .app-content table th,
+.theme-dark .app-content table td {
+  background-color: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+.theme-dark .app-content table thead th {
+  background-color: #0f172a !important;
+  color: #f8fafc !important;
+}
+
+.theme-dark .app-content .card,
+.theme-dark .app-content .card-header,
+.theme-dark .app-content .card-body {
+  background-color: #1e293b !important;
+  color: #f1f5f9 !important;
+  border-color: #334155 !important;
+}
+
+/* 인라인 밝은 배경 박스들(#f9f9f9, #f8f9fa, #f0f4f8, #eff6ff, #fff, white) 다크 톤 전환 */
+.theme-dark .app-content div[style*="background-color: rgb(249, 249, 249)"],
+.theme-dark .app-content div[style*="background-color: rgb(248, 249, 250)"],
+.theme-dark .app-content div[style*="background-color: rgb(240, 244, 248)"],
+.theme-dark .app-content div[style*="background-color: rgb(239, 246, 255)"],
+.theme-dark .app-content div[style*="background-color: rgb(255, 255, 255)"],
+.theme-dark .app-content div[style*="background-color: white"] {
+  background-color: #1e293b !important;
+  color: #f1f5f9 !important;
+}
+
+.theme-dark .app-content p[style*="background-color: rgb(248, 250, 252)"] {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+}

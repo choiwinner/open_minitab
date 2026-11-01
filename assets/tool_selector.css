@@ -1,0 +1,229 @@
+/* =========================================================
+   Tool Selector (0_Tool_Selector.py) 전용 스타일
+   - 모든 클래스는 ts- 접두어를 사용하여 다른 페이지에 영향 없음
+   ========================================================= */
+.ts-page {
+  --ts-primary: #2563eb;
+  --ts-primary-soft: #eff6ff;
+  --ts-text: #0f172a;
+  --ts-muted: #64748b;
+  --ts-border: #e2e8f0;
+  --ts-bg: #f8fafc;
+  max-width: 1100px;
+  margin: 0 auto;
+  color: var(--ts-text);
+}
+
+/* ---------- 상단 헤더 ---------- */
+.ts-hero { text-align: center; padding: 8px 0 28px; }
+.ts-title { font-weight: 800; letter-spacing: -0.5px; margin-bottom: 8px; }
+.ts-subtitle { color: var(--ts-muted); font-size: 1.05rem; margin-bottom: 14px; }
+.ts-pill {
+  font-size: 0.8rem; padding: 4px 12px; border-radius: 999px;
+  background: var(--ts-primary-soft); color: var(--ts-primary); font-weight: 600;
+}
+.ts-pill.muted { background: #f1f5f9; color: var(--ts-muted); }
+
+/* ---------- 기본 요소 (Bootstrap 없이도 동일하게 보이도록) ---------- */
+.ts-page, .ts-page * { box-sizing: border-box; }
+.ts-page {
+  font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+.ts-page h2, .ts-page h3 { margin-top: 0; }
+.ts-page h2 { font-size: 2rem; }
+.ts-page h3 { font-size: 1.5rem; }
+.ts-page p { margin-top: 0; }
+
+.ts-row { display: flex; align-items: center; gap: 8px; }
+.ts-row.wrap { flex-wrap: wrap; }
+.ts-row.center { justify-content: center; }
+.ts-grow { flex: 1 1 auto; min-width: 0; }
+.ts-small { font-size: 0.85rem; }
+.ts-mt { margin-top: 24px; }
+.ts-mt-sm { margin-top: 14px; }
+.ts-mb { margin-bottom: 10px; }
+
+/* 반응형 그리드 */
+.ts-grid { display: grid; gap: 16px; }
+.ts-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ts-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ts-grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) {
+  .ts-grid.cols-3, .ts-grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .ts-grid.cols-2, .ts-grid.cols-3, .ts-grid.cols-4 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* 버튼 */
+.ts-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font: inherit; font-weight: 600; font-size: 0.95rem; line-height: 1.2;
+  padding: 9px 16px; border-radius: 10px; border: 1px solid var(--ts-border);
+  background: #f1f5f9; color: var(--ts-muted); cursor: pointer;
+  text-decoration: none !important; transition: all 0.15s ease; white-space: nowrap;
+}
+.ts-btn:disabled { cursor: not-allowed; opacity: 0.8; }
+.ts-btn.lg { padding: 12px 22px; font-size: 1.02rem; border-radius: 12px; }
+.ts-btn.sm { padding: 6px 12px; font-size: 0.85rem; border-radius: 8px; }
+.ts-btn.primary { background: var(--ts-primary); border-color: var(--ts-primary); color: #fff; }
+.ts-btn.primary:hover { background: #1d4ed8; border-color: #1d4ed8; color: #fff; box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25); }
+.ts-btn.outline { background: #fff; color: #334155; }
+.ts-btn.outline:hover { border-color: var(--ts-primary); color: var(--ts-primary); }
+.ts-btn.ghost { background: transparent; border-color: transparent; }
+.ts-btn.ghost:hover { color: var(--ts-primary); }
+
+/* 배지 */
+.ts-badge {
+  display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 3px 8px;
+  border-radius: 6px; background: #e2e8f0; color: #475569; white-space: nowrap;
+}
+.ts-badge.primary { background: var(--ts-primary); color: #fff; }
+
+/* 안내 박스 */
+.ts-alert { border-radius: 12px; padding: 14px 18px; margin-top: 20px; font-size: 0.95rem; }
+.ts-alert.info { background: var(--ts-primary-soft); border: 1px solid #bfdbfe; color: #1e40af; }
+.ts-alert.warning { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+
+/* ---------- 탭 ---------- */
+.ts-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.ts-tab {
+  font: inherit; font-weight: 600; font-size: 0.95rem; cursor: pointer;
+  border: 1px solid var(--ts-border); border-radius: 999px;
+  color: var(--ts-muted); padding: 9px 20px; background: #fff; transition: all 0.15s ease;
+}
+.ts-tab:hover { color: var(--ts-primary); border-color: #bfdbfe; }
+.ts-tab.active {
+  background: var(--ts-primary); color: #fff; border-color: var(--ts-primary);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+/* ---------- 검색 입력 ---------- */
+.ts-search-bar { display: flex; gap: 10px; }
+.ts-input {
+  flex: 1 1 auto; font: inherit; font-size: 1.02rem; padding: 12px 16px;
+  border: 1.5px solid var(--ts-border); border-radius: 12px; outline: none; transition: border-color 0.15s ease;
+}
+.ts-input:focus { border-color: var(--ts-primary); box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12); }
+
+/* ---------- 공통 패널 ---------- */
+.ts-panel {
+  background: #fff; border: 1px solid var(--ts-border); border-radius: 18px;
+  padding: 28px 32px; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+  margin-bottom: 60px;
+}
+.ts-muted { color: var(--ts-muted); }
+
+/* ---------- 브레드크럼 ---------- */
+.ts-breadcrumb {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  padding-bottom: 18px; margin-bottom: 22px; border-bottom: 1px dashed var(--ts-border);
+}
+.ts-crumb {
+  font-size: 0.85rem; padding: 4px 12px; border-radius: 999px; cursor: pointer;
+  background: #f1f5f9; color: var(--ts-muted); transition: all 0.15s ease;
+}
+.ts-crumb:hover { background: var(--ts-primary-soft); color: var(--ts-primary); }
+.ts-crumb.active { background: var(--ts-primary); color: #fff; cursor: default; font-weight: 600; }
+.ts-crumb-sep { color: #cbd5e1; }
+
+/* ---------- 질문 영역 ---------- */
+.ts-step-label {
+  display: inline-block; font-size: 0.75rem; font-weight: 700; letter-spacing: 1px;
+  color: var(--ts-primary); margin-bottom: 6px;
+}
+.ts-step-label.success { color: #059669; }
+.ts-question { font-weight: 800; margin-bottom: 6px; letter-spacing: -0.3px; }
+.ts-help { color: var(--ts-muted); margin-bottom: 16px; }
+.ts-tip {
+  background: #fffbeb; border: 1px solid #fde68a; color: #92400e;
+  border-radius: 12px; padding: 12px 16px; font-size: 0.92rem; margin-bottom: 20px;
+}
+
+
+/* ---------- 보기 카드 ---------- */
+.ts-option {
+  height: 100%; display: flex; flex-direction: column; gap: 6px;
+  border: 1.5px solid var(--ts-border); border-radius: 16px; padding: 20px;
+  background: #fff; cursor: pointer; transition: all 0.18s ease; user-select: none;
+}
+.ts-option:hover {
+  border-color: var(--ts-primary); transform: translateY(-3px);
+  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.12);
+}
+.ts-option:active { transform: translateY(-1px); }
+.ts-option-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.ts-option-icon { font-size: 2rem; line-height: 1; }
+.ts-option-title { font-weight: 700; font-size: 1.08rem; margin-top: 6px; }
+.ts-option-desc { color: var(--ts-muted); font-size: 0.92rem; flex-grow: 1; }
+.ts-option-example {
+  background: var(--ts-bg); border-radius: 8px; padding: 6px 10px;
+  font-size: 0.83rem; color: #475569;
+}
+.ts-option-tool { font-size: 0.8rem; color: var(--ts-primary); margin-top: 2px; }
+.ts-badge { font-weight: 600; }
+
+/* ---------- 하단 이동 버튼 ---------- */
+.ts-nav {
+  display: flex; gap: 8px; align-items: center;
+  margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--ts-border);
+}
+
+/* ---------- 결과 화면 ---------- */
+.ts-result-head {
+  display: flex; gap: 20px; align-items: center;
+  background: linear-gradient(135deg, #eff6ff 0%, #f8fafc 100%);
+  border: 1px solid #dbeafe; border-radius: 16px; padding: 22px 24px; margin: 8px 0 20px;
+}
+.ts-result-icon {
+  font-size: 2.6rem; width: 72px; height: 72px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: #fff; border-radius: 18px; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.12);
+}
+.ts-result-name { font-weight: 800; margin: 0; }
+.ts-result-en { color: var(--ts-muted); font-size: 0.88rem; margin-bottom: 6px; }
+.ts-result-summary { margin: 0; font-size: 1.02rem; }
+.ts-info-box {
+  height: 100%; border: 1px solid var(--ts-border); border-radius: 14px; padding: 16px 18px; background: #fff;
+}
+.ts-info-title { font-weight: 700; margin-bottom: 8px; }
+.ts-info-list { padding-left: 18px; margin: 0; color: #334155; font-size: 0.92rem; }
+.ts-info-list li { margin-bottom: 4px; }
+.ts-cta { display: flex; align-items: center; flex-wrap: wrap; margin: 8px 0 22px; }
+.ts-related-title { font-size: 0.85rem; font-weight: 700; color: var(--ts-muted); margin-bottom: 8px; }
+
+/* ---------- 칩 (관련 도구 / 예시 문장) ---------- */
+.ts-chip {
+  display: inline-block; padding: 6px 14px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--ts-border); background: #fff; font-size: 0.9rem; transition: all 0.15s ease;
+}
+.ts-chip.small { font-size: 0.82rem; padding: 4px 12px; }
+.ts-chip:hover { border-color: var(--ts-primary); color: var(--ts-primary); background: var(--ts-primary-soft); }
+
+/* ---------- 상황 설명 검색 결과 ---------- */
+.ts-search-card {
+  display: flex; align-items: center; gap: 16px;
+  border: 1px solid var(--ts-border); border-radius: 14px; padding: 16px 18px; margin-top: 12px; background: #fff;
+}
+@media (max-width: 700px) { .ts-search-card { flex-wrap: wrap; } }
+.ts-search-card.best { border: 1.5px solid var(--ts-primary); box-shadow: 0 6px 18px rgba(37, 99, 235, 0.1); }
+.ts-search-name { font-size: 1.05rem; }
+.ts-search-reason { font-size: 0.8rem; color: #94a3b8; margin-top: 4px; }
+
+/* ---------- 전체 도구 보기 ---------- */
+.ts-cat + .ts-cat { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--ts-border); }
+.ts-cat-title { font-weight: 800; font-size: 1.05rem; }
+.ts-tile-link { text-decoration: none; color: inherit; display: block; height: 100%; }
+.ts-tile-link:hover { color: inherit; }
+.ts-tile {
+  height: 100%; border: 1px solid var(--ts-border); border-radius: 14px; padding: 16px;
+  background: #fff; transition: all 0.18s ease;
+}
+.ts-tile-link .ts-tile:hover {
+  border-color: var(--ts-primary); transform: translateY(-2px); box-shadow: 0 8px 20px rgba(37, 99, 235, 0.1);
+}
+.ts-tile.disabled { background: var(--ts-bg); opacity: 0.7; }
+.ts-tile-icon { font-size: 1.6rem; line-height: 1; }
+.ts-tile-name { font-weight: 700; margin-top: 8px; }
+.ts-tile-desc { color: var(--ts-muted); font-size: 0.85rem; margin-top: 4px; }
