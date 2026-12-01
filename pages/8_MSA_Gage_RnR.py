@@ -6,48 +6,66 @@ from plotly.subplots import make_subplots
 import numpy as np
 import pandas as pd
 from scipy import stats
-import os
-import tempfile
 import re
-from html2image import Html2Image
+
+from omt_ui.common import (
+    component_to_html,
+    apply_plotly_theme,
+    build_offline_html_report,
+    render_html_to_png_bytes,
+)
 
 register_page(__name__, path='/msa', name='측정 시스템 (Gage R&R)', title='측정 시스템 분석 (Gage R&R)')
 
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (리포트 이미지 다운로드용) ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
 
-def component_to_html(d):
-    if d is None:
-        return ""
-    if isinstance(d, (str, int, float)):
-        return str(d)
-    if isinstance(d, list):
-        return "".join([component_to_html(c) for c in d])
-    if hasattr(d, 'to_plotly_json'):
-        d = d.to_plotly_json()
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+def _make_message_fig(title="", text="", theme="light", height=160):
+    """안내 또는 오류 메시지용 빈 Plotly Figure를 생성하고 현재 테마를 적용합니다."""
+    fig = go.Figure()
+    annotations = []
+    if text:
+        annotations.append({
+            'text': text,
+            'xref': 'paper',
+            'yref': 'paper',
+            'showarrow': False,
+            'font': {'size': 15}
+        })
+    fig.update_layout(
+        title=title,
+        height=height,
+        xaxis={'visible': False},
+        yaxis={'visible': False},
+        annotations=annotations,
+    )
+    return apply_plotly_theme(fig, theme)
 
 
-# R 관리도용 상수 (부분군 크기 n에 따른 d2, D3, D4)
+# R 관리도용 표준 상수표 (반복 횟수 n = 2 ~ 25에 따른 d2, D3, D4)
 D_CONSTANTS = {
-    2: (1.128, 0.0, 3.267),
-    3: (1.693, 0.0, 2.575),
-    4: (2.059, 0.0, 2.282),
-    5: (2.326, 0.0, 2.115),
-    6: (2.534, 0.0, 2.004),
+    2: (1.128, 0.000, 3.267),
+    3: (1.693, 0.000, 2.575),
+    4: (2.059, 0.000, 2.282),
+    5: (2.326, 0.000, 2.114),
+    6: (2.534, 0.000, 2.004),
+    7: (2.704, 0.076, 1.924),
+    8: (2.847, 0.136, 1.864),
+    9: (2.970, 0.184, 1.816),
+    10: (3.078, 0.223, 1.777),
+    11: (3.173, 0.256, 1.744),
+    12: (3.258, 0.283, 1.717),
+    13: (3.336, 0.307, 1.693),
+    14: (3.407, 0.328, 1.672),
+    15: (3.472, 0.347, 1.653),
+    16: (3.532, 0.363, 1.637),
+    17: (3.588, 0.378, 1.622),
+    18: (3.640, 0.391, 1.609),
+    19: (3.689, 0.403, 1.597),
+    20: (3.735, 0.415, 1.585),
+    21: (3.778, 0.425, 1.575),
+    22: (3.819, 0.435, 1.565),
+    23: (3.858, 0.443, 1.557),
+    24: (3.895, 0.452, 1.548),
+    25: (3.931, 0.459, 1.541),
 }
 
 # 기본 예제 데이터 (부품 5개 × 측정자 3명 × 2회 반복 측정 = 30행)
@@ -131,11 +149,11 @@ layout = html.Div(
                 dcc.Dropdown(
                     id='msa-alpha-int',
                     options=[
-                        {'label': 'α = 0.05 (Minitab 기본값)', 'value': 0.05},
-                        {'label': 'α = 0.25 (보수적 풀링 기준)', 'value': 0.25},
+                        {'label': '0.25 (Minitab 기본값)', 'value': 0.25},
+                        {'label': '0.05 (엄격한 풀링 기준)', 'value': 0.05},
                         {'label': '풀링 안 함 (항상 교호작용 포함)', 'value': 1.0}
                     ],
-                    value=0.05,
+                    value=0.25,
                     clearable=False
                 )
             ], style={'width': '32%', 'display': 'inline-block', 'verticalAlign': 'top'})
@@ -174,23 +192,20 @@ layout = html.Div(
      Output('msa-results-output', 'children'),
      Output('msa-download-store', 'data'),
      Output('msa-download-btn', 'style')],
-    [Input('run-msa-btn', 'n_clicks')],
+    [Input('run-msa-btn', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('msa-data-input', 'value'),
      State('msa-lsl-input', 'value'),
      State('msa-usl-input', 'value'),
      State('msa-alpha-int', 'value')]
 )
-def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
-    if n_clicks == 0 or not data_str:
-        empty_fig = go.Figure()
-        empty_fig.update_layout(
-            title="데이터를 확인하고 'Gage R&R 분석 실행' 버튼을 클릭하세요.",
+def run_msa_analysis(n_clicks, theme, data_str, lsl, usl, alpha_int):
+    if not n_clicks or not data_str:
+        empty_fig = _make_message_fig(
+            "데이터를 확인하고 'Gage R&R 분석 실행' 버튼을 클릭하세요.",
+            "표준 예제 데이터(부품 5개 × 측정자 3명 × 반복 2회)가 기본 입력되어 있습니다.",
+            theme=theme,
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
-            xaxis={'visible': False}, yaxis={'visible': False},
-            annotations=[{'text': '표준 예제 데이터(부품 5개 × 측정자 3명 × 반복 2회)가 기본 입력되어 있습니다.', 'xref': 'paper', 'yref': 'paper', 'showarrow': False, 'font': {'size': 15, 'color': '#888'}}]
         )
         return empty_fig, "분석 대기 중... (상단의 'Gage R&R 분석 실행' 버튼을 클릭하세요)", None, {'display': 'none'}
 
@@ -203,7 +218,7 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
         tokens = [t.strip() for t in re.split(r'[\t,;]+|\s+', line_s) if t.strip()]
         if len(tokens) < 3:
             err = f"오류 ({idx + 1}행): 각 줄에는 [부품, 측정자, 측정값] 3개의 항목이 있어야 합니다. (입력된 내용: '{line_s}')"
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            return _make_message_fig("입력 오류", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
         try:
             val = float(tokens[2])
         except ValueError:
@@ -211,11 +226,12 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
             if idx == 0:
                 continue
             err = f"오류 ({idx + 1}행): 세 번째 열(측정값)은 숫자여야 합니다. ('{tokens[2]}')"
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            return _make_message_fig("입력 오류", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
         rows.append((tokens[0], tokens[1], val))
 
     if len(rows) < 4:
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 유효한 측정 데이터가 부족합니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        err = "오류: 유효한 측정 데이터가 부족합니다."
+        return _make_message_fig("데이터 부족", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     df = pd.DataFrame(rows, columns=['Part', 'Operator', 'Value'])
     parts = list(dict.fromkeys(df['Part']))
@@ -225,18 +241,18 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
 
     if a < 2 or b < 2:
         err = f"오류: 교차형 Gage R&R 분석을 위해서는 최소 2개 이상의 부품(현재 {a}개)과 2명 이상의 측정자(현재 {b}명)가 필요합니다."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return _make_message_fig("데이터 부족", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 균형 데이터(부품×측정자 셀별 반복 측정 횟수) 확인
     cell_counts = df.groupby(['Part', 'Operator'])['Value'].count()
     if len(cell_counts) < a * b or cell_counts.min() != cell_counts.max():
         err = "오류: 모든 (부품 × 측정자) 조합에 대해 동일한 횟수로 반복 측정된 균형 데이터가 필요합니다."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return _make_message_fig("불균형 데이터 오류", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     n_rep = int(cell_counts.iloc[0])
     if n_rep < 2:
         err = "오류: 반복성(Repeatability)을 추정하려면 각 측정자가 같은 부품을 최소 2회 이상 반복 측정해야 합니다."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return _make_message_fig("반복 횟수 부족", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     total_n = len(df)
     grand_mean = df['Value'].mean()
@@ -266,40 +282,57 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
     ms_inter = ss_inter / df_inter if df_inter > 0 else 0.0
     ms_rep = ss_rep / df_rep if df_rep > 0 else 0.0
 
-    f_inter = (ms_inter / ms_rep) if ms_rep > 0 else np.nan
-    p_inter = stats.f.sf(f_inter, df_inter, df_rep) if not np.isnan(f_inter) else 1.0
+    def _safe_f_p(ms_num, ms_den, df_num, df_den):
+        """분모 MS가 0이고 분자 MS > 0인 경우 F=∞, P=0.0으로 정확히 판정합니다."""
+        if df_num <= 0 or df_den <= 0:
+            return np.nan, np.nan
+        if ms_den > 0:
+            fv = ms_num / ms_den
+            return float(fv), float(stats.f.sf(fv, df_num, df_den))
+        if ms_num > 0:
+            return np.inf, 0.0
+        return np.nan, 1.0
 
-    alpha_cut = float(alpha_int) if alpha_int is not None else 0.05
+    def _fmt_f(val):
+        if np.isinf(val):
+            return "∞"
+        return f"{val:.3f}" if not np.isnan(val) else "-"
+
+    def _fmt_p(val):
+        return f"{val:.4f}" if not np.isnan(val) else "-"
+
+    # 풀링 전 (Full Model) F-값 및 P-값 계산 (ms_rep == 0 and ms_inter > 0 시 p_inter = 0.0 보장)
+    f_inter, p_inter = _safe_f_p(ms_inter, ms_rep, df_inter, df_rep)
+    f_part_full, p_part_full = _safe_f_p(ms_part, ms_inter, df_part, df_inter)
+    f_op_full, p_op_full = _safe_f_p(ms_op, ms_inter, df_op, df_inter)
+
+    alpha_cut = float(alpha_int) if alpha_int is not None else 0.25
     pooled_interaction = (p_inter >= alpha_cut) and (alpha_cut < 1.0)
 
-    if not pooled_interaction:
-        # 교호작용 포함 모형
-        f_part = ms_part / ms_inter if ms_inter > 0 else np.nan
-        p_part = stats.f.sf(f_part, df_part, df_inter) if not np.isnan(f_part) else np.nan
-        f_op = ms_op / ms_inter if ms_inter > 0 else np.nan
-        p_op = stats.f.sf(f_op, df_op, df_inter) if not np.isnan(f_op) else np.nan
+    ss_rep_pooled, df_rep_pooled, ms_rep_pooled = None, None, None
+    f_part_red, p_part_red, f_op_red, p_op_red = np.nan, np.nan, np.nan, np.nan
 
+    if not pooled_interaction:
+        # 교호작용 포함 모형 (Full Model)
         var_repeat = ms_rep
         var_inter = max(0.0, (ms_inter - ms_rep) / n_rep)
         var_op = max(0.0, (ms_op - ms_inter) / (a * n_rep))
         var_part = max(0.0, (ms_part - ms_inter) / (b * n_rep))
-        model_note = f"교호작용 포함 모형 적용 (Part*Operator P = {p_inter:.4f})"
+        model_note = f"교호작용 포함 모형(Full Model) 적용 (Part*Operator P = {p_inter:.4f} < {alpha_cut})" if alpha_cut < 1.0 else f"교호작용 포함 모형(Full Model) 적용 (풀링 안 함, Part*Operator P = {p_inter:.4f})"
     else:
-        # 교호작용을 오차항에 풀링한 모형 (Minitab 기본 방식)
+        # 교호작용을 오차항에 풀링한 모형 (Reduced Model, Minitab 기본 α=0.25)
         ss_rep_pooled = ss_rep + ss_inter
         df_rep_pooled = df_rep + df_inter
         ms_rep_pooled = ss_rep_pooled / df_rep_pooled
 
-        f_part = ms_part / ms_rep_pooled if ms_rep_pooled > 0 else np.nan
-        p_part = stats.f.sf(f_part, df_part, df_rep_pooled) if not np.isnan(f_part) else np.nan
-        f_op = ms_op / ms_rep_pooled if ms_rep_pooled > 0 else np.nan
-        p_op = stats.f.sf(f_op, df_op, df_rep_pooled) if not np.isnan(f_op) else np.nan
+        f_part_red, p_part_red = _safe_f_p(ms_part, ms_rep_pooled, df_part, df_rep_pooled)
+        f_op_red, p_op_red = _safe_f_p(ms_op, ms_rep_pooled, df_op, df_rep_pooled)
 
         var_repeat = ms_rep_pooled
         var_inter = 0.0
         var_op = max(0.0, (ms_op - ms_rep_pooled) / (a * n_rep))
         var_part = max(0.0, (ms_part - ms_rep_pooled) / (b * n_rep))
-        model_note = f"부품×측정자 교호작용이 유의하지 않아(P = {p_inter:.4f} ≥ {alpha_cut}) 오차항으로 풀링됨"
+        model_note = f"부품×측정자 교호작용이 유의하지 않아(P = {p_inter:.4f} ≥ {alpha_cut}) 오차항으로 풀링됨 (Reduced Model 적용)"
 
     var_reprod = var_op + var_inter
     var_grr = var_repeat + var_reprod
@@ -393,54 +426,95 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
         ], style={'marginTop': '12px', 'lineHeight': '1.7'})
     ], style={'padding': '20px', 'backgroundColor': '#fff', 'border': f'3px solid {sv_color}', 'borderRadius': '8px', 'marginTop': '20px'})
 
-    # 리포트 구성
-    stats_div = html.Div([
-        html.H3("측정 시스템 분석 (Crossed Gage R&R) 결과 보고서", style={'textAlign': 'center', 'color': '#0056b3', 'marginBottom': '25px'}),
+    # ANOVA 표 헤더 공통 정의
+    anova_header = html.Thead(html.Tr([
+        html.Th("요인 (Source)"),
+        html.Th("DF", style={'textAlign': 'center'}),
+        html.Th("SS", style={'textAlign': 'right'}),
+        html.Th("MS", style={'textAlign': 'right'}),
+        html.Th("F-Value", style={'textAlign': 'right'}),
+        html.Th("P-Value", style={'textAlign': 'right'})
+    ]))
 
-        html.P(f"실험 구조: 부품 {a}개 × 측정자 {b}명 × 반복 {n_rep}회 (총 {total_n}회 측정)  |  {model_note}",
-               style={'textAlign': 'center', 'color': '#555', 'fontWeight': 'bold', 'marginBottom': '20px'}),
+    # 풀링 전(Full Model) 이원 분산분석표 — 모든 F-값이 본 표의 MS 비율과 정확히 일치
+    full_anova_table = html.Table([
+        anova_header,
+        html.Tbody([
+            html.Tr([
+                html.Td("부품 (Part)", style={'fontWeight': 'bold'}),
+                html.Td(f"{df_part}", style={'textAlign': 'center'}),
+                html.Td(f"{ss_part:.5f}", style={'textAlign': 'right'}),
+                html.Td(f"{ms_part:.5f}", style={'textAlign': 'right'}),
+                html.Td(_fmt_f(f_part_full), style={'textAlign': 'right', 'fontWeight': 'bold'}),
+                html.Td(_fmt_p(p_part_full), style={'textAlign': 'right', 'fontWeight': 'bold'})
+            ]),
+            html.Tr([
+                html.Td("측정자 (Operator)", style={'fontWeight': 'bold'}),
+                html.Td(f"{df_op}", style={'textAlign': 'center'}),
+                html.Td(f"{ss_op:.5f}", style={'textAlign': 'right'}),
+                html.Td(f"{ms_op:.5f}", style={'textAlign': 'right'}),
+                html.Td(_fmt_f(f_op_full), style={'textAlign': 'right', 'fontWeight': 'bold'}),
+                html.Td(_fmt_p(p_op_full), style={'textAlign': 'right', 'fontWeight': 'bold'})
+            ]),
+            html.Tr([
+                html.Td("부품 × 측정자 (Part * Operator)"),
+                html.Td(f"{df_inter}", style={'textAlign': 'center'}),
+                html.Td(f"{ss_inter:.5f}", style={'textAlign': 'right'}),
+                html.Td(f"{ms_inter:.5f}", style={'textAlign': 'right'}),
+                html.Td(_fmt_f(f_inter), style={'textAlign': 'right'}),
+                html.Td(_fmt_p(p_inter), style={'textAlign': 'right'})
+            ]),
+            html.Tr([
+                html.Td("반복성 (Repeatability)"),
+                html.Td(f"{df_rep}", style={'textAlign': 'center'}),
+                html.Td(f"{ss_rep:.5f}", style={'textAlign': 'right'}),
+                html.Td(f"{ms_rep:.5f}", style={'textAlign': 'right'}),
+                html.Td("-", style={'textAlign': 'right'}),
+                html.Td("-", style={'textAlign': 'right'})
+            ]),
+            html.Tr([
+                html.Td("합계 (Total)", style={'fontWeight': 'bold'}),
+                html.Td(f"{df_total}", style={'textAlign': 'center', 'fontWeight': 'bold'}),
+                html.Td(f"{ss_total:.5f}", style={'textAlign': 'right', 'fontWeight': 'bold'}),
+                html.Td("-", style={'textAlign': 'right'}),
+                html.Td("-", style={'textAlign': 'right'}),
+                html.Td("-", style={'textAlign': 'right'})
+            ])
+        ])
+    ], className="table table-bordered", style={'width': '100%', 'marginBottom': '20px'})
 
-        # 1. 이원 분산분석표
-        html.H4("1. 이원 분산분석표 (Two-Way ANOVA Table)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
-        html.Table([
-            html.Thead(html.Tr([
-                html.Th("요인 (Source)"),
-                html.Th("DF", style={'textAlign': 'center'}),
-                html.Th("SS", style={'textAlign': 'right'}),
-                html.Th("MS", style={'textAlign': 'right'}),
-                html.Th("F-Value", style={'textAlign': 'right'}),
-                html.Th("P-Value", style={'textAlign': 'right'})
-            ])),
+    anova_sections = []
+    if not pooled_interaction:
+        anova_sections.extend([
+            html.H4("1. 이원 분산분석표 (교호작용 포함 모형, Full Model)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+            full_anova_table,
+        ])
+    else:
+        # 풀링 후(Reduced Model) 이원 분산분석표 — 교호작용이 오차항에 합산된 최종 모형 F-값 일치
+        reduced_anova_table = html.Table([
+            anova_header,
             html.Tbody([
                 html.Tr([
                     html.Td("부품 (Part)", style={'fontWeight': 'bold'}),
                     html.Td(f"{df_part}", style={'textAlign': 'center'}),
                     html.Td(f"{ss_part:.5f}", style={'textAlign': 'right'}),
                     html.Td(f"{ms_part:.5f}", style={'textAlign': 'right'}),
-                    html.Td(f"{f_part:.3f}" if not np.isnan(f_part) else "-", style={'textAlign': 'right', 'fontWeight': 'bold'}),
-                    html.Td(f"{p_part:.4f}" if not np.isnan(p_part) else "-", style={'textAlign': 'right', 'fontWeight': 'bold'})
+                    html.Td(_fmt_f(f_part_red), style={'textAlign': 'right', 'fontWeight': 'bold'}),
+                    html.Td(_fmt_p(p_part_red), style={'textAlign': 'right', 'fontWeight': 'bold'})
                 ]),
                 html.Tr([
                     html.Td("측정자 (Operator)", style={'fontWeight': 'bold'}),
                     html.Td(f"{df_op}", style={'textAlign': 'center'}),
                     html.Td(f"{ss_op:.5f}", style={'textAlign': 'right'}),
                     html.Td(f"{ms_op:.5f}", style={'textAlign': 'right'}),
-                    html.Td(f"{f_op:.3f}" if not np.isnan(f_op) else "-", style={'textAlign': 'right', 'fontWeight': 'bold'}),
-                    html.Td(f"{p_op:.4f}" if not np.isnan(p_op) else "-", style={'textAlign': 'right', 'fontWeight': 'bold'})
+                    html.Td(_fmt_f(f_op_red), style={'textAlign': 'right', 'fontWeight': 'bold'}),
+                    html.Td(_fmt_p(p_op_red), style={'textAlign': 'right', 'fontWeight': 'bold'})
                 ]),
                 html.Tr([
-                    html.Td("부품 × 측정자 (Part * Operator)"),
-                    html.Td(f"{df_inter}", style={'textAlign': 'center'}),
-                    html.Td(f"{ss_inter:.5f}", style={'textAlign': 'right'}),
-                    html.Td(f"{ms_inter:.5f}", style={'textAlign': 'right'}),
-                    html.Td(f"{f_inter:.3f}" if not np.isnan(f_inter) else "-", style={'textAlign': 'right'}),
-                    html.Td(f"{p_inter:.4f}" if not np.isnan(p_inter) else "-", style={'textAlign': 'right'})
-                ]),
-                html.Tr([
-                    html.Td("반복성 (Repeatability)"),
-                    html.Td(f"{df_rep}", style={'textAlign': 'center'}),
-                    html.Td(f"{ss_rep:.5f}", style={'textAlign': 'right'}),
-                    html.Td(f"{ms_rep:.5f}", style={'textAlign': 'right'}),
+                    html.Td("반복성 (Repeatability, 교호작용 풀링됨)"),
+                    html.Td(f"{df_rep_pooled}", style={'textAlign': 'center'}),
+                    html.Td(f"{ss_rep_pooled:.5f}", style={'textAlign': 'right'}),
+                    html.Td(f"{ms_rep_pooled:.5f}", style={'textAlign': 'right'}),
                     html.Td("-", style={'textAlign': 'right'}),
                     html.Td("-", style={'textAlign': 'right'})
                 ]),
@@ -453,7 +527,24 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
                     html.Td("-", style={'textAlign': 'right'})
                 ])
             ])
-        ], className="table table-bordered", style={'width': '100%', 'marginBottom': '20px'}),
+        ], className="table table-bordered", style={'width': '100%', 'marginBottom': '20px'})
+
+        anova_sections.extend([
+            html.H4("1-1. 풀링 전 이원 분산분석표 (교호작용 포함, Full Model)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+            full_anova_table,
+            html.H4("1-2. 풀링 후 이원 분산분석표 (교호작용 제거, Reduced Model — 최종 적용)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+            reduced_anova_table,
+        ])
+
+    # 리포트 구성
+    stats_div = html.Div([
+        html.H3("측정 시스템 분석 (Crossed Gage R&R) 결과 보고서", style={'textAlign': 'center', 'color': '#0056b3', 'marginBottom': '25px'}),
+
+        html.P(f"실험 구조: 부품 {a}개 × 측정자 {b}명 × 반복 {n_rep}회 (총 {total_n}회 측정)  |  {model_note}",
+               style={'textAlign': 'center', 'color': '#555', 'fontWeight': 'bold', 'marginBottom': '20px'}),
+
+        # 1. 이원 분산분석표 (Full / Reduced 구분 출력)
+        *anova_sections,
 
         # 2. 분산 성분 및 Gage 평가 통합 표
         html.H4("2. Gage R&R 분산 성분 및 변동 평가 (Variance Components & Gage Evaluation)",
@@ -519,10 +610,10 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
         ), row=1, col=2)
     fig.update_yaxes(title_text="평균 측정값", row=1, col=2)
 
-    # (2, 1) R Chart by Operator (측정 일관성 확인)
+    # (2, 1) R Chart by Operator (측정 일관성 확인, n_rep=2~25 표준 상수표 사용)
     cell_ranges = df.groupby(['Operator', 'Part'], sort=False)['Value'].agg(lambda s: s.max() - s.min()).reset_index()
     r_bar = float(cell_ranges['Value'].mean())
-    _, d3, d4 = D_CONSTANTS.get(n_rep, (1.128, 0.0, 3.267))
+    _, d3, d4 = D_CONSTANTS.get(n_rep, D_CONSTANTS[25])
     ucl_r = d4 * r_bar
     lcl_r = d3 * r_bar
 
@@ -536,7 +627,7 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
     fig.add_hline(y=r_bar, line_color="#28A745", annotation_text=f"R-bar ({r_bar:.4f})", row=2, col=1)
     fig.add_hline(y=ucl_r, line_dash="dash", line_color="#DC3545", annotation_text=f"UCL ({ucl_r:.4f})", row=2, col=1)
     if lcl_r > 0:
-        fig.add_hline(y=lcl_r, line_dash="dash", line_color="#DC3545", row=2, col=1)
+        fig.add_hline(y=lcl_r, line_dash="dash", line_color="#DC3545", annotation_text=f"LCL ({lcl_r:.4f})", row=2, col=1)
     fig.update_yaxes(title_text="반복 측정 범위 (R)", row=2, col=1)
 
     # (2, 2) 부품별 측정값 분포 및 평균 연결선
@@ -557,18 +648,20 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
 
     fig.update_layout(
         title_text="<b>측정 시스템 분석 (Gage R&R) 진단 차트</b>",
-        title_x=0.5, height=860, barmode='group', plot_bgcolor='white',
+        title_x=0.5, height=860, barmode='group',
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
         margin=dict(l=50, r=40, t=90, b=50)
     )
-    fig.update_xaxes(showgrid=True, gridcolor='#eee')
-    fig.update_yaxes(showgrid=True, gridcolor='#eee')
+    fig.update_xaxes(showgrid=True)
+    fig.update_yaxes(showgrid=True)
+    apply_plotly_theme(fig, theme)
 
     btn_style = {
         'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px',
         'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer'
     }
-    return fig, stats_div, stats_div, btn_style
+    stats_html = component_to_html(stats_div)
+    return fig, stats_div, stats_html, btn_style
 
 
 @dash.callback(
@@ -577,34 +670,17 @@ def run_msa_analysis(n_clicks, data_str, lsl, usl, alpha_int):
     State("msa-download-store", "data"),
     prevent_initial_call=True
 )
-def download_msa_report(n_clicks, component_dict):
-    if not component_dict:
-        return None
-    inner_html = component_to_html(component_dict)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
-        <style>
-            body {{ font-family: 'Malgun Gothic', 'Segoe UI', sans-serif; padding: 35px; background-color: white; width: 860px; }}
-            .table th {{ background-color: #f1f3f5; }}
-        </style>
-    </head>
-    <body>
-        <div style="border: 1px solid #dee2e6; padding: 25px; border-radius: 8px; background-color: #fdfdfd;">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as _:
-        output_name = "msa_report.png"
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(920, 1400))
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "msa_gage_rnr_report.png")
-    return None
+def download_msa_report(n_clicks, stats_html):
+    if not n_clicks or not stats_html:
+        return dash.no_update
+
+    inner_html = stats_html if isinstance(stats_html, str) else component_to_html(stats_html)
+    body_html = f'<div style="border:1px solid #dee2e6;padding:24px;border-radius:8px;background-color:#fdfdfd;">{inner_html}</div>'
+
+    png_bytes, _err = render_html_to_png_bytes(body_html, width=920, height=1500)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "msa_gage_rnr_report.png")
+
+    # html2image 미설치 또는 캡처 불가 시 폐쇄망 호환 오프라인 HTML 보고서로 자동 폴백
+    offline_html = build_offline_html_report("측정 시스템 분석 (Gage R&R) 보고서", inner_html)
+    return dcc.send_string(offline_html, "msa_gage_rnr_report.html")

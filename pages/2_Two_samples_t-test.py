@@ -5,36 +5,80 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import numpy as np
 from scipy import stats
-import plotly.express as px
-import pandas as pd
-import os
-import tempfile
-import re
-from html2image import Html2Image
+
+from omt_ui.common import (
+    component_to_html,
+    apply_plotly_theme,
+    build_offline_html_report,
+    render_html_to_png_bytes,
+    parse_numeric_text,
+)
 
 register_page(__name__, name="2-Sample t 검정", title="2-Sample t 검정")
 
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (디자인 100% 일치용) ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
 
-def component_to_html(d):
-    if d is None: return ""
-    if isinstance(d, (str, int, float)): return str(d)
-    if isinstance(d, list): return "".join([component_to_html(c) for c in d])
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+def _make_message_fig(title, text="", theme="light", height=160):
+    """안내 또는 오류 메시지용 빈 Plotly Figure를 생성하고 현재 테마를 적용합니다."""
+    fig = go.Figure()
+    annotations = []
+    if text:
+        annotations.append({
+            'text': text,
+            'xref': 'paper',
+            'yref': 'paper',
+            'showarrow': False,
+            'font': {'size': 15}
+        })
+    fig.update_layout(
+        title=title,
+        height=height,
+        xaxis={'visible': False},
+        yaxis={'visible': False},
+        annotations=annotations,
+    )
+    return apply_plotly_theme(fig, theme)
+
+
+def calculate_two_sample_power(n1_val, n2_val, diff_val, pooled_sd, alpha, alternative):
+    """
+    2표본 t-검정 검정력(Power)을 계산합니다.
+    - 단측 검정('greater', 'less')에서는 방향 부호를 보존합니다.
+    - scipy.stats.nct.cdf가 NaN이거나 수치 불안정 시 정규 근사로 자동 폴백합니다.
+    """
+    df_v = n1_val + n2_val - 2
+    if df_v <= 0 or n1_val <= 0 or n2_val <= 0 or pooled_sd <= 0 or not np.isfinite(pooled_sd):
+        return np.nan
+
+    if alternative == 'two-sided':
+        effect_d = abs(diff_val) / pooled_sd
+    elif alternative == 'greater':
+        effect_d = diff_val / pooled_sd
+    elif alternative == 'less':
+        effect_d = -diff_val / pooled_sd
+    else:
+        effect_d = abs(diff_val) / pooled_sd
+
+    nc = effect_d * np.sqrt((n1_val * n2_val) / (n1_val + n2_val))
+    try:
+        if alternative == 'two-sided':
+            t_c = stats.t.ppf(1.0 - alpha / 2.0, df_v)
+            pw = 1.0 - stats.nct.cdf(t_c, df_v, nc) + stats.nct.cdf(-t_c, df_v, nc)
+        else:
+            t_c = stats.t.ppf(1.0 - alpha, df_v)
+            pw = 1.0 - stats.nct.cdf(t_c, df_v, nc)
+        pw = float(pw)
+        if not np.isfinite(pw) or pw < -1e-6 or pw > 1.0 + 1e-6:
+            raise ValueError("nct.cdf 수치 불안정")
+        return float(np.clip(pw, 0.0, 1.0))
+    except (ValueError, FloatingPointError, OverflowError):
+        # nct.cdf NaN 또는 수치 오류 시 정규 근사 폴백
+        if alternative == 'two-sided':
+            z_c = stats.norm.ppf(1.0 - alpha / 2.0)
+            pw = (1.0 - stats.norm.cdf(z_c - nc)) + stats.norm.cdf(-z_c - nc)
+        else:
+            z_c = stats.norm.ppf(1.0 - alpha)
+            pw = 1.0 - stats.norm.cdf(z_c - nc)
+        return float(np.clip(float(pw), 0.0, 1.0))
 
 # 앱 레이아웃 정의 (기존 레이아웃 유지 + 다운로드 컴포넌트 추가)
 layout = html.Div(
@@ -123,7 +167,7 @@ layout = html.Div(
                         {'label': 'Pooled t-test (등분산 가정함)', 'value': 'pooled'},
                         {'label': 'F-검정 후 자동 선택', 'value': 'auto'}
                     ],
-                    value='pooled', # Default to pooled test
+                    value='auto',  # 도구 선택기 안내(F-검정 후 자동 판정)와 일치
                     inline=True
                 )
             ], style={'display': 'block', 'marginTop': '15px'}),
@@ -208,13 +252,14 @@ def fill_two_sample_example(_s, _c):
     return dash.no_update, dash.no_update
 
 
-# 콜백: 버튼 클릭 시 그래프 및 통계 업데이트
+# 콜백: 버튼 클릭 또는 테마 변경 시 그래프 및 통계 업데이트
 @dash.callback(
     [Output('normality-plot-graph-v4', 'figure'),
      Output('stats-results-output-v4', 'children'),
      Output('stats-download-store-v4', 'data'),
      Output('stats-download-btn-v4', 'style')],
-    [Input('run-analysis-button-v4', 'n_clicks')],
+    [Input('run-analysis-button-v4', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('data-input-area-1-v4', 'value'),
      State('data-input-area-2-v4', 'value'),
      State('hypothesis-selection-radio-v4', 'value'),
@@ -222,36 +267,24 @@ def fill_two_sample_example(_s, _c):
      State('ttest-type-radio-v4', 'value'),
      State('report-style-radio-v4', 'value')]
 )
-def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypothesis, alpha_level, ttest_type, report_style):
+def update_two_sample_analysis(n_clicks, theme, data_string_1, data_string_2, null_hypothesis, alpha_level, ttest_type, report_style):
     # 버튼이 클릭되지 않았거나 입력이 없으면 빈 상태 반환
-    if n_clicks == 0 or not (data_string_1 or data_string_2):
-        empty_fig = go.Figure()
-        empty_fig.update_layout(
-            title="두 데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+    if not n_clicks or not (data_string_1 or data_string_2):
+        empty_fig = _make_message_fig(
+            "두 데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            "결과가 여기에 표시됩니다.",
+            theme=theme,
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
-            xaxis={'visible': False},
-            yaxis={'visible': False},
-            annotations=[{
-                'text': '결과가 여기에 표시됩니다.',
-                'xref': 'paper',
-                'yref': 'paper',
-                'showarrow': False,
-                'font': {'size': 15, 'color': '#888'}
-            }]
         )
         return empty_fig, "분석 대기 중...", None, {'display': 'none'}
 
-    # 입력된 텍스트 데이터를 파싱
+    # 입력된 텍스트 데이터를 파싱 (엑셀 헤더 자동 스킵 · 천단위 쉼표 지원)
     def parse_data(data_str, sample_name):
         try:
-            lines = data_str.strip().split('\n')
-            data = [float(line.strip()) for line in lines if line.strip()]
-            if not data:
+            arr = parse_numeric_text(data_str)
+            if len(arr) == 0:
                 raise ValueError(f"{sample_name} 데이터가 없습니다.")
-            return np.array(data)
+            return arr
         except ValueError as e:
             raise ValueError(f"오류: {sample_name} 데이터를 파싱할 수 없습니다. 숫자만 입력하세요. ({e})")
 
@@ -259,29 +292,26 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
         data1 = parse_data(data_string_1, "Sample 1")
         data2 = parse_data(data_string_2, "Sample 2")
     except ValueError as e:
-        error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
+        error_fig = _make_message_fig("입력 오류", str(e), theme=theme, height=160)
         return error_fig, html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # t-검정 및 신뢰구간을 위해 최소 2개 이상의 데이터 필요
     if len(data1) < 2 or len(data2) < 2:
-        error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '각 샘플에 대해 2개 이상의 데이터가 필요합니다.', 'showarrow': False}])
+        error_fig = _make_message_fig("데이터 부족", "각 샘플에 대해 2개 이상의 데이터가 필요합니다.", theme=theme, height=160)
         return error_fig, html.Div(f"오류: 각 샘플에 2개 이상의 데이터가 필요합니다. (Sample 1: {len(data1)}개, Sample 2: {len(data2)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 유의수준 파싱
     try:
         if alpha_level is None:
-            alpha_level = 0.05 # 기본값
+            alpha_level = 0.05  # 기본값
         alpha_level_float = float(alpha_level)
         if not (0 < alpha_level_float < 1):
             raise ValueError("유의수준은 0과 1 사이여야 합니다.")
     except (ValueError, TypeError) as e:
-        error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
+        error_fig = _make_message_fig("입력 오류", f"유의 수준 값 오류: {e}", theme=theme, height=160)
         return error_fig, html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
-    conf_level_float = (1 - alpha_level_float) * 100
+    conf_level_float = round((1 - alpha_level_float) * 100, 1)
 
 
     # --- 통계량 계산 ---
@@ -314,55 +344,56 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
         }
 
     # --- 2-Sample t-Test ---
-    # Minitab은 기본적으로 등분산 가정을 하지 않는 Welch's t-test를 사용합니다.
-    # scipy.stats.ttest_ind의 equal_var=False가 Welch's t-test입니다.
+    # 기본 옵션은 F-검정 후 자동 선택('auto')이며, 비등분산 시 Welch's t-test(equal_var=False)를 적용합니다.
     # alternative 인자는 'two-sided', 'less', 'greater' 중 하나입니다.
 
     # 사용자가 선택한 귀무가설을 scipy의 대립가설 파라미터로 변환
     hypothesis_map = {
-        'equal': 'two-sided',  # H0: μ1 = μ2  => H1: μ1 ≠ μ2
+        'equal': 'two-sided',       # H0: μ1 = μ2  => H1: μ1 ≠ μ2
         'less_or_equal': 'greater', # H0: μ1 ≤ μ2  => H1: μ1 > μ2
-        'greater_or_equal': 'less'   # H0: μ1 ≥ μ2  => H1: μ1 < μ2
+        'greater_or_equal': 'less'  # H0: μ1 ≥ μ2  => H1: μ1 < μ2
     }
     alternative_hypothesis = hypothesis_map[null_hypothesis]
-    
-    # t-검정 유형 결정
 
+    # t-검정 유형 결정
     variance_test_results = []
-    equal_var_flag = False # 기본값: Welch's
+    equal_var_flag = False  # 기본값: Welch's
     ttest_method_str = "Welch's t-test (등분산 가정 안함)"
 
     if ttest_type == 'pooled':
         equal_var_flag = True
         ttest_method_str = "Pooled t-test (등분산 가정함)"
     elif ttest_type == 'auto':
-        # F-test for equality of variances
+        # 등분산 검정 (F-Test)
         var1, var2 = results['Sample 1']['std']**2, results['Sample 2']['std']**2
         n1, n2 = results['Sample 1']['n'], results['Sample 2']['n']
-        
-        # F-statistic is the ratio of the larger variance to the smaller one
-        if var1 >= var2:
+
+        # 두 분산이 모두 0인 경우 등분산(f_stat=1.0, p=1.0)으로 처리
+        if var1 == 0 and var2 == 0:
+            f_stat = 1.0
+            f_p_value = 1.0
+        elif var1 >= var2:
             f_stat = var1 / var2 if var2 > 0 else np.inf
             dfn, dfd = n1 - 1, n2 - 1
+            f_p_value = min(1.0, float(stats.f.sf(f_stat, dfn, dfd) * 2)) if np.isfinite(f_stat) else 0.0
         else:
             f_stat = var2 / var1 if var1 > 0 else np.inf
             dfn, dfd = n2 - 1, n1 - 1
-        
-        f_p_value = min(1.0, stats.f.sf(f_stat, dfn, dfd) * 2) # Two-tailed test
+            f_p_value = min(1.0, float(stats.f.sf(f_stat, dfn, dfd) * 2)) if np.isfinite(f_stat) else 0.0
 
         variance_test_results.append(html.H5("등분산 검정 (F-Test)", style={'marginTop': '15px'}))
         variance_test_results.append(html.P(f"F-Value: {f_stat:.3f}, P-Value: {f_p_value:.4f}"))
 
         if f_p_value < alpha_level_float:
-            equal_var_flag = False # Variances are different, use Welch's
+            equal_var_flag = False  # 비등분산 -> Welch's
             ttest_method_str = "Welch's t-test (F-검정 결과: 등분산 가정 안함)"
             variance_test_results.append(html.P(f"결론: P-값({f_p_value:.4f}) < α({alpha_level_float}) 이므로 등분산 가정을 기각합니다.", style={'color': 'red'}))
         else:
-            equal_var_flag = True # Variances are equal, use Pooled
+            equal_var_flag = True  # 등분산 -> Pooled
             ttest_method_str = "Pooled t-test (F-검정 결과: 등분산 가정함)"
             variance_test_results.append(html.P(f"결론: P-값({f_p_value:.4f}) ≥ α({alpha_level_float}) 이므로 등분산 가정을 기각할 수 없습니다.", style={'color': 'green'}))
 
-    # Perform t-test using scipy.stats.ttest_ind
+    # scipy.stats.ttest_ind 수행
     t_stat, t_p_value = stats.ttest_ind(data1, data2, equal_var=equal_var_flag, alternative=alternative_hypothesis)
 
     # 비모수 Mann-Whitney U 검정 수행
@@ -371,53 +402,52 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
     except Exception:
         mw_stat, mw_p_value = np.nan, np.nan
 
-    # Calculate degrees of freedom (DF) and confidence interval (CI)
+    # 자유도(DF) 및 신뢰구간(CI) 계산
     n1, n2 = len(data1), len(data2)
     mean1, mean2 = np.mean(data1), np.mean(data2)
     std1, std2 = np.std(data1, ddof=1), np.std(data2, ddof=1)
     mean_diff = mean1 - mean2
 
-    # 관측 효과크기 기준 검정력(Power) 및 그룹당 필요 표본 크기(N) 계산
+    # 관측 효과크기 기준 검정력(Power) 및 그룹당 필요 표본 크기(N) 계산 (단측 방향 부호 보존)
     pooled_sd_est = np.sqrt(((n1 - 1) * std1**2 + (n2 - 1) * std2**2) / max(1, n1 + n2 - 2))
-    effect_d_2s = abs(mean_diff) / pooled_sd_est if pooled_sd_est > 0 else 0.0
-    obs_power_2s, req_n80_2s, req_n90_2s = np.nan, None, None
-    if effect_d_2s > 1e-6:
-        def calc_2s_power(n_per_group):
-            df_v = 2 * n_per_group - 2
-            nc = effect_d_2s * np.sqrt(n_per_group / 2.0)
-            if alternative_hypothesis == 'two-sided':
-                t_c = stats.t.ppf(1.0 - alpha_level_float / 2.0, df_v)
-                return float(1.0 - stats.nct.cdf(t_c, df_v, nc) + stats.nct.cdf(-t_c, df_v, nc))
-            else:
-                t_c = stats.t.ppf(1.0 - alpha_level_float, df_v)
-                return float(1.0 - stats.nct.cdf(t_c, df_v, nc))
+    if alternative_hypothesis == 'two-sided':
+        effect_d_2s_dir = abs(mean_diff) / pooled_sd_est if pooled_sd_est > 0 else 0.0
+    elif alternative_hypothesis == 'greater':
+        effect_d_2s_dir = mean_diff / pooled_sd_est if pooled_sd_est > 0 else 0.0
+    else:  # 'less'
+        effect_d_2s_dir = -mean_diff / pooled_sd_est if pooled_sd_est > 0 else 0.0
 
-        n_harm = 2.0 / (1.0 / n1 + 1.0 / n2)
-        obs_power_2s = calc_2s_power(max(2.0, n_harm))
-        for cand_n in range(2, 2001):
-            pw = calc_2s_power(cand_n)
-            if req_n80_2s is None and pw >= 0.80:
-                req_n80_2s = cand_n
-            if req_n90_2s is None and pw >= 0.90:
-                req_n90_2s = cand_n
-                break
+    obs_power_2s, req_n80_2s, req_n90_2s = np.nan, None, None
+    if abs(effect_d_2s_dir) > 1e-6:
+        obs_power_2s = calculate_two_sample_power(n1, n2, mean_diff, pooled_sd_est, alpha_level_float, alternative_hypothesis)
+        if effect_d_2s_dir > 1e-6:
+            for cand_n in range(2, 2001):
+                pw = calculate_two_sample_power(cand_n, cand_n, mean_diff, pooled_sd_est, alpha_level_float, alternative_hypothesis)
+                if req_n80_2s is None and pw >= 0.80:
+                    req_n80_2s = cand_n
+                if req_n90_2s is None and pw >= 0.90:
+                    req_n90_2s = cand_n
+                    break
 
     if equal_var_flag:
         df_test = n1 + n2 - 2
         sp = np.sqrt(((n1 - 1) * std1**2 + (n2 - 1) * std2**2) / df_test)
-        se_diff = sp * np.sqrt(1/n1 + 1/n2)
-    else: # Welch's t-test
+        se_diff = sp * np.sqrt(1 / n1 + 1 / n2)
+    else:  # Welch's t-test
         s1_sq_n1 = std1**2 / n1
         s2_sq_n2 = std2**2 / n2
         se_diff = np.sqrt(s1_sq_n1 + s2_sq_n2)
-        # Welch-Satterthwaite equation for DF
+        # Welch-Satterthwaite 자유도 근사식
         numerator = (s1_sq_n1 + s2_sq_n2)**2
         denominator = (s1_sq_n1**2 / (n1 - 1)) + (s2_sq_n2**2 / (n2 - 1))
         df_test = numerator / denominator if denominator > 0 else np.nan
 
-    t_critical = stats.t.ppf(1 - alpha_level_float / 2, df_test)
-    margin_of_error = t_critical * se_diff
-    ci_diff = (mean_diff - margin_of_error, mean_diff + margin_of_error)
+    if se_diff > 0 and not np.isnan(df_test):
+        t_critical = stats.t.ppf(1 - alpha_level_float / 2, df_test)
+        margin_of_error = t_critical * se_diff
+        ci_diff = (mean_diff - margin_of_error, mean_diff + margin_of_error)
+    else:
+        ci_diff = (mean_diff, mean_diff)
 
     ci_diff_note = f"차이에 대한 {conf_level_float}% CI (평균1 - 평균2): "
 
@@ -427,35 +457,42 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
     if report_style == 'practical':
         # [실무형 보고서 스타일]
         stats_div_children.append(html.H4("🏭 실무형 분석 인사이트 리포트", style={'borderBottom': '2px solid #007BFF', 'paddingBottom': '10px', 'color': '#007BFF'}))
-        
-        # 1. 데이터 건전성 검증
+
+        # 1. 데이터 건전성 검증 (n=2 시 shapiro_p None 방어 및 alpha_level_float 반영)
         stats_div_children.append(html.H5("✅ 데이터 분석 전제 조건 검증", style={'marginTop': '20px'}))
-        normality_status = "정상" if results['Sample 1']['shapiro_p'] > 0.05 and results['Sample 2']['shapiro_p'] > 0.05 else "주의"
+        shapiro_p1 = results['Sample 1']['shapiro_p']
+        shapiro_p2 = results['Sample 2']['shapiro_p']
+        if shapiro_p1 is None or shapiro_p2 is None:
+            normality_li_text = "데이터 분포(정규성): 검정 생략 (N < 3인 표본이 포함되어 Shapiro-Wilk 정규성 검정을 수행할 수 없습니다.)"
+        elif shapiro_p1 > alpha_level_float and shapiro_p2 > alpha_level_float:
+            normality_li_text = f"데이터 분포(정규성): 정상 (α={alpha_level_float} 기준 분석에 적합한 데이터 분포를 가지고 있습니다.)"
+        else:
+            normality_li_text = f"데이터 분포(정규성): 주의 (α={alpha_level_float} 기준 일부 데이터가 정규분포에서 벗어나 있으므로 표본 크기 및 비모수 검정 결과를 함께 고려하세요.)"
         variance_status = "동일" if equal_var_flag else "다름"
-        
+
         check_list = [
-            html.Li(f"데이터 분포(정규성): {normality_status} (분석에 적합한 데이터 분포를 가지고 있습니다.)" if normality_status == "정상" else f"데이터 분포(정규성): {normality_status} (일부 데이터가 정규분포에서 벗어나 있으나, 표본 크기를 고려하여 분석을 진행합니다.)"),
+            html.Li(normality_li_text),
             html.Li(f"데이터 산포(등분산): {variance_status} (두 그룹의 데이터 퍼짐 정도가 {variance_status} 것으로 판단되어 그에 맞는 분석 기법을 적용했습니다.)")
         ]
         stats_div_children.append(html.Ul(check_list, style={'paddingLeft': '20px', 'lineHeight': '1.6'}))
 
         # 2. 핵심 분석 결과 (현장 언어로 번역)
         stats_div_children.append(html.H5("📈 공정 유의차 분석 결과", style={'marginTop': '20px'}))
-        
+
         diff_val = mean1 - mean2
-        diff_percent = (abs(diff_val) / mean2 * 100) if mean2 != 0 else 0
-        
-        if t_p_value < alpha_level_float:
-            result_main = f"두 공정(그룹) 간에는 통계적으로 **명확한 차이**가 존재합니다."
+        diff_percent = (abs(diff_val) / abs(mean2) * 100.0) if mean2 != 0 else 0.0
+
+        if not np.isnan(t_p_value) and t_p_value < alpha_level_float:
+            result_main_nodes = ["두 공정(그룹) 간에는 통계적으로 ", html.B("명확한 차이"), "가 존재합니다."]
             result_insight = f"이 차이는 단순한 데이터 흔들림(산포)에 의한 우연일 가능성이 {t_p_value*100:.2f}% 미만으로 매우 낮습니다. 즉, 현재 관측된 {abs(diff_val):.4f} ({diff_percent:.1f}%)의 차이는 실무적으로 유의미한 변화로 간주할 수 있습니다."
             conclusion_style = {'backgroundColor': '#e8f5e9', 'padding': '15px', 'borderRadius': '5px', 'borderLeft': '5px solid #2e7d32'}
         else:
-            result_main = f"두 공정(그룹) 간에는 통계적으로 **유의미한 차이가 없습니다**."
+            result_main_nodes = ["두 공정(그룹) 간에는 통계적으로 ", html.B("유의미한 차이가 없습니다"), "."]
             result_insight = f"현재 관측된 {abs(diff_val):.4f}의 차이는 데이터의 일상적인 변동 범위 내에 있습니다. 즉, 실제 공정상의 변화라기보다 우연히 발생했을 가능성이 높으므로 추가 조치보다는 현재 수준 유지를 권장합니다."
             conclusion_style = {'backgroundColor': '#fff3e0', 'padding': '15px', 'borderRadius': '5px', 'borderLeft': '5px solid #ef6c00'}
 
         stats_div_children.append(html.Div([
-            html.P(html.B(result_main), style={'fontSize': '1.1rem'}),
+            html.P(result_main_nodes, style={'fontSize': '1.1rem'}),
             html.P(result_insight)
         ], style=conclusion_style))
 
@@ -463,11 +500,11 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
         stats_div_children.append(html.H5("🔍 상세 비교 지표", style={'marginTop': '20px'}))
         stats_div_children.append(html.Table([
             html.Tr([html.Td("평균 차이 (Δ)"), html.Td(f"{diff_val:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-            html.Tr([html.Td("차이의 신뢰구간"), html.Td(f"({ci_diff[0]:.4f} ~ {ci_diff[1]:.4f})", style={'textAlign': 'right'})]),
-            html.Tr([html.Td("P-Value (확률값)"), html.Td(f"{t_p_value:.4f}", style={'textAlign': 'right'})]),
+            html.Tr([html.Td(f"차이의 {conf_level_float}% 신뢰구간"), html.Td(f"({ci_diff[0]:.4f} ~ {ci_diff[1]:.4f})", style={'textAlign': 'right'})]),
+            html.Tr([html.Td("P-Value (확률값)"), html.Td(f"{t_p_value:.4f}" if not np.isnan(t_p_value) else "N/A", style={'textAlign': 'right'})]),
         ], style={'width': '100%', 'marginTop': '10px', 'borderCollapse': 'collapse'}))
-        
-        stats_div_children.append(html.P("* 본 리포트는 설정된 유의수준(α=0.05)을 기준으로 AI가 자동 생성한 분석 의견입니다.", style={'fontSize': '0.8rem', 'color': '#888', 'marginTop': '20px'}))
+
+        stats_div_children.append(html.P(f"* 본 리포트는 설정된 유의수준(α={alpha_level_float})을 기준으로 자동 생성한 분석 의견입니다.", style={'fontSize': '0.8rem', 'color': '#888', 'marginTop': '20px'}))
 
     else:
         # [전통적 통계 분석 스타일] - 기존 로직
@@ -517,21 +554,24 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
         stats_div_children.extend(variance_test_results)
 
         # 가설 검정 결론
-        if t_p_value < alpha_level_float:
+        if np.isnan(t_p_value):
+            conclusion_text = "결론: 두 표본의 분산이 모두 0이어서 t-검정 P-값을 산출할 수 없습니다."
+            conclusion_style = {'color': '#d97706', 'fontWeight': 'bold', 'marginTop': '10px'}
+        elif t_p_value < alpha_level_float:
             conclusion_text = f"결론: P-값 ({t_p_value:.4f})이 유의수준 ({alpha_level_float})보다 작으므로, '{null_hypo_text[null_hypothesis]}' 을 기각합니다."
             conclusion_style = {'color': 'red', 'fontWeight': 'bold', 'marginTop': '10px'}
         else:
             conclusion_text = f"결론: P-값 ({t_p_value:.4f})이 유의수준 ({alpha_level_float})보다 크거나 같으므로, '{null_hypo_text[null_hypothesis]}' 을 기각할 수 없습니다."
             conclusion_style = {'color': 'green', 'fontWeight': 'bold', 'marginTop': '10px'}
-        
+
         stats_div_children.append(html.P(f"수행된 검정: {ttest_method_str}", style={'fontStyle': 'italic', 'color': '#555', 'marginTop': '10px'}))
         stats_div_children.append(html.Table([
             html.Tr([html.Td("평균 1 / 중앙값 1"), html.Td(f"{results['Sample 1']['mean']:.4f} / {results['Sample 1']['median']:.4f}", style={'textAlign': 'right'})]),
             html.Tr([html.Td("평균 2 / 중앙값 2"), html.Td(f"{results['Sample 2']['mean']:.4f} / {results['Sample 2']['median']:.4f}", style={'textAlign': 'right'})]),
             html.Tr([html.Td("평균 차이 (Mean Diff)"), html.Td(f"{results['Sample 1']['mean'] - results['Sample 2']['mean']:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-            html.Tr([html.Td("t-Value"), html.Td(f"{t_stat:.3f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-            html.Tr([html.Td("t-검정 P-Value"), html.Td(f"{t_p_value:.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-            html.Tr([html.Td("자유도 (DF)"), html.Td(f"{df_test:.2f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+            html.Tr([html.Td("t-Value"), html.Td(f"{t_stat:.3f}" if not np.isnan(t_stat) else "N/A", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+            html.Tr([html.Td("t-검정 P-Value"), html.Td(f"{t_p_value:.4f}" if not np.isnan(t_p_value) else "N/A", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+            html.Tr([html.Td("자유도 (DF)"), html.Td(f"{df_test:.2f}" if not np.isnan(df_test) else "N/A", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("Mann-Whitney U P-Value (비모수)"), html.Td(f"{mw_p_value:.4f}" if not np.isnan(mw_p_value) else "-", style={'textAlign': 'right', 'fontWeight': 'bold', 'color': '#0284c7'})]),
         ], style={'width': '360px', 'marginTop': '10px'}))
 
@@ -543,12 +583,18 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
             html.B(f"({ci_diff[0]:.4f}, {ci_diff[1]:.4f})") if not np.isnan(ci_diff[0]) else ""
         ]))
         if not np.isnan(obs_power_2s):
+            if effect_d_2s_dir > 1e-6:
+                n80_txt = f"{req_n80_2s}개" if req_n80_2s else "2000+개"
+                n90_txt = f"{req_n90_2s}개" if req_n90_2s else "2000+개"
+            else:
+                n80_txt = "산출 불가 (대립가설과 반대 방향)"
+                n90_txt = "산출 불가 (대립가설과 반대 방향)"
             stats_div_children.append(html.H5("⚡ 검정력 및 필요 표본 크기 (Power & Sample Size)", style={'marginTop': '15px'}))
             stats_div_children.append(html.P(
-                f"관측된 차이(|Δ| = {abs(mean_diff):.4f}, 효과크기 d = {effect_d_2s:.3f}) 기준: "
+                f"관측된 차이(Δ = {mean_diff:.4f}, 방향 효과크기 d = {effect_d_2s_dir:.3f}) 기준: "
                 f"현재 검정력 = {obs_power_2s*100:.1f}%  |  "
-                f"80% 검정력 그룹당 필요 샘플 수 = {req_n80_2s if req_n80_2s else '2000+'}개  |  "
-                f"90% 검정력 그룹당 필요 샘플 수 = {req_n90_2s if req_n90_2s else '2000+'}개",
+                f"80% 검정력 그룹당 필요 샘플 수 = {n80_txt}  |  "
+                f"90% 검정력 그룹당 필요 샘플 수 = {n90_txt}",
                 style={'color': '#334155', 'fontSize': '14px'}
             ))
 
@@ -662,9 +708,9 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
         fig.add_annotation(x=ci_diff[0], y='평균 차이', text=f"{ci_diff[0]:.4f}", showarrow=False, yshift=-20, font=dict(color="black"), row=3, col=2)
         fig.add_annotation(x=ci_diff[1], y='평균 차이', text=f"{ci_diff[1]:.4f}", showarrow=False, yshift=-20, font=dict(color="black"), row=3, col=2)
 
-        # Add a vertical line at x=0 for reference
-        fig.add_vline(x=mean_diff, line_dash="dot", line_color="gray", 
-                      annotation_text=f"두 표본의 차이: {mean_diff:.4f}", 
+        # 차이 = 0 기준선 표시 (귀무가설 기준선)
+        fig.add_vline(x=0, line_dash="dot", line_color="green",
+                      annotation=dict(text="차이 = 0", font=dict(color="green")),
                       annotation_position="top right",
                       row=3, col=2)
 
@@ -672,67 +718,37 @@ def update_two_sample_analysis(n_clicks, data_string_1, data_string_2, null_hypo
     fig.update_xaxes(title_text="신뢰 구간 (평균1 - 평균2)", row=3, col=2)
 
     fig.update_layout(
-        title_text=f"<b>2표본 t-검정 및 정규성 검정 결과</b>",
+        title_text="<b>2표본 t-검정 및 정규성 검정 결과</b>",
         title_x=0.5,
         showlegend=False,
-        height=1200, # Increased height for 3x2 plots
+        height=1200,  # 3x2 그래프 높이
         bargap=0.01
     )
+    apply_plotly_theme(fig, theme)
 
-    # 분석이 완료된 후 다운로드 버튼을 표시하고 stats_div 데이터를 Store에 전달
-    return fig, stats_div, stats_div, {'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px', 'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer'}
+    # 안전한 이스케이프 HTML 문자열로 직렬화하여 Store에 저장
+    stats_html = component_to_html(stats_div)
+    return fig, stats_div, stats_html, {'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px', 'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer'}
 
-# --- 분석 결과 다운로드 콜백 (html2image 사용) ---
+
+# --- 분석 결과 다운로드 콜백 (PNG 우선, 미설치/실패 시 오프라인 HTML 폴백) ---
 @dash.callback(
     Output("stats-download-component-v4", "data"),
     Input("stats-download-btn-v4", "n_clicks"),
     State('stats-download-store-v4', 'data'),
     prevent_initial_call=True
 )
-def download_stats_image_final(n_clicks, component_dict):
-    if not component_dict: return None
-    
-    # Dash 컴포넌트 dict를 HTML 문자열로 정밀 변환
-    inner_html = component_to_html(component_dict)
-    
-    # 캡처를 위한 전체 HTML 구성 (Bootstrap 포함)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
-        <style>
-            body {{ 
-                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-                padding: 40px; 
-                background-color: white; 
-                width: 600px;
-            }}
-            .stats-container {{
-                padding: 20px;
-                background-color: #f9f9f9;
-                border-radius: 5px;
-                border: 1px solid #eee;
-            }}
-        </style>
-    </head>
-    <body>
-        <div class="stats-container">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
+def download_stats_image_final(n_clicks, stats_html):
+    if not n_clicks or not stats_html:
+        return dash.no_update
 
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        output_name = "stats_report.png"
-        # 잘리지 않도록 넉넉한 높이 설정
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(640, 1200))
-        
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "statistical_analysis_report.png")
-    return None
+    inner_html = stats_html if isinstance(stats_html, str) else component_to_html(stats_html)
+    body_html = f'<div style="padding:20px;background-color:#f9f9f9;border-radius:6px;border:1px solid #e2e8f0;">{inner_html}</div>'
+
+    png_bytes, _err = render_html_to_png_bytes(body_html, width=720, height=1300)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "two_sample_t_test_report.png")
+
+    # html2image 미설치 또는 캡처 불가 시 폐쇄망 호환 오프라인 HTML 보고서로 자동 폴백
+    offline_html = build_offline_html_report("2표본 t-검정 분석 보고서", inner_html)
+    return dcc.send_string(offline_html, "two_sample_t_test_report.html")

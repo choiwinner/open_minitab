@@ -1,0 +1,253 @@
+/* ==========================================================================
+   Open Minitab × AutoML 전용 스타일시트 (assets/automl.css)
+   - 라이트 모드 및 다크 모드(.theme-dark) 모두에서 완벽한 텍스트 가독성 보장
+   ========================================================================== */
+
+.automl-card {
+    background-color: var(--app-surface, #ffffff);
+    color: var(--app-text, #0f172a);
+    border: 1px solid var(--app-border, #e2e8f0);
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 18px;
+    box-shadow: var(--app-shadow, 0 2px 6px rgba(15, 23, 42, 0.04));
+}
+
+.automl-subcard {
+    background-color: var(--app-surface-sub, #f8fafc);
+    color: var(--app-text, #0f172a);
+    border: 1px solid var(--app-border, #e2e8f0);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+}
+
+.automl-hero-banner {
+    background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+    color: #ffffff !important;
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 18px;
+    box-shadow: 0 4px 12px rgba(37, 99, 235, 0.18);
+}
+
+.automl-hero-banner h2,
+.automl-hero-banner h3,
+.automl-hero-banner h4,
+.automl-hero-banner p,
+.automl-hero-banner span,
+.automl-hero-banner div {
+    color: #ffffff !important;
+}
+
+.automl-kpi-box {
+    background-color: var(--app-surface-sub, #f8fafc);
+    color: var(--app-text, #0f172a);
+    border: 1px solid var(--app-border, #e2e8f0);
+    border-left: 4px solid var(--app-primary, #2563eb);
+    border-radius: 8px;
+    padding: 12px 15px;
+    height: 100%;
+}
+
+.automl-kpi-title {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--app-text-muted, #475569);
+    margin-bottom: 4px;
+}
+
+.automl-kpi-value {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: var(--app-text, #0f172a);
+}
+
+.automl-advisor-card {
+    background-color: var(--app-surface-sub, #f8fafc);
+    color: var(--app-text, #0f172a);
+    border: 1px solid var(--app-border, #e2e8f0);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+}
+
+.automl-advisor-critical {
+    border-left: 5px solid #ef4444;
+}
+
+.automl-advisor-warn {
+    border-left: 5px solid #f59e0b;
+}
+
+.automl-advisor-recommend {
+    border-left: 5px solid #10b981;
+}
+
+.automl-advisor-info {
+    border-left: 5px solid #3b82f6;
+}
+
+.automl-narrative-box {
+    background-color: var(--app-surface-sub, #f8fafc);
+    color: var(--app-text, #0f172a);
+    border: 1px solid var(--app-border, #e2e8f0);
+    border-left: 4px solid #10b981;
+    border-radius: 10px;
+    padding: 16px 20px;
+    line-height: 1.78;
+    font-size: 0.94rem;
+}
+
+.automl-narrative-box h3 {
+    font-size: 1.04rem;
+    font-weight: 800;
+    margin-top: 14px;
+    margin-bottom: 8px;
+}
+
+.automl-narrative-box h3:first-child {
+    margin-top: 0;
+}
+
+.automl-narrative-box ul {
+    margin-bottom: 10px;
+    padding-left: 20px;
+}
+
+.automl-narrative-box li {
+    margin-bottom: 6px;
+}
+
+.automl-device-badge {
+    display: inline-block;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    background-color: var(--app-surface-sub, #f1f5f9);
+    color: var(--app-text, #0f172a);
+    border: 1px solid var(--app-border, #cbd5e1);
+}
+
+/* ---------- 9단계 AutoML 위저드 스타일 ---------- */
+.automl-stepper {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+}
+
+.automl-step-btn {
+    flex: 1 1 82px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 5px;
+    border-radius: 10px;
+    border: 1px solid var(--app-border, #cbd5e1);
+    background-color: var(--app-surface, #ffffff);
+    color: var(--app-text-muted, #64748b);
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-size: 11.5px;
+}
+
+.automl-step-btn:hover {
+    border-color: var(--app-primary, #2563eb);
+    color: var(--app-text, #0f172a);
+}
+
+.automl-step-btn.active {
+    background-color: var(--app-primary-soft, #eff6ff);
+    border: 2px solid var(--app-primary, #2563eb);
+    color: var(--app-text, #0f172a);
+    font-weight: 800;
+}
+
+.automl-step-btn.done {
+    border-color: #10b981;
+    color: var(--app-text, #0f172a);
+}
+
+.automl-step-circle {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 12.5px;
+    margin-bottom: 4px;
+    background-color: var(--app-surface-sub, #e2e8f0);
+    color: var(--app-text-muted, #64748b);
+}
+
+.automl-step-btn.active .automl-step-circle {
+    background-color: var(--app-primary, #2563eb);
+    color: #ffffff;
+}
+
+.automl-step-btn.done .automl-step-circle {
+    background-color: #10b981;
+    color: #ffffff;
+}
+
+.automl-choice-item {
+    display: block;
+    padding: 11px 14px;
+    border: 1px solid var(--app-border, #cbd5e1);
+    border-radius: 10px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    background-color: var(--app-surface, #ffffff);
+    color: var(--app-text, #0f172a);
+}
+
+.automl-choice-inline {
+    display: inline-block;
+    padding: 8px 16px;
+    border: 1px solid var(--app-border, #cbd5e1);
+    border-radius: 999px;
+    margin-right: 8px;
+    margin-bottom: 8px;
+    cursor: pointer;
+    font-weight: 700;
+    background-color: var(--app-surface, #ffffff);
+    color: var(--app-text, #0f172a);
+}
+
+.automl-chart-guide {
+    background-color: var(--app-primary-soft, #eff6ff);
+    color: var(--app-text, #1e293b);
+    border-left: 4px solid var(--app-primary, #2563eb);
+    border-radius: 8px;
+    padding: 9px 13px;
+    font-size: 0.87rem;
+    margin-top: 6px;
+    margin-bottom: 14px;
+}
+
+.automl-code-pre {
+    max-height: 300px;
+    overflow: auto;
+    font-family: "JetBrains Mono", "D2Coding", "Consolas", monospace;
+    font-size: 12px;
+    line-height: 1.5;
+    padding: 12px 14px;
+    border-radius: 8px;
+    border: 1px solid var(--app-border, #cbd5e1);
+    background-color: var(--app-surface, #ffffff);
+    color: var(--app-text, #0f172a);
+    white-space: pre;
+    margin-top: 8px;
+    margin-bottom: 0;
+}
+
+.theme-dark .app-content .dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner tr.dash-filter th,
+.theme-dark .app-content .dash-table-container .dash-spreadsheet-container .dash-spreadsheet-inner tr.dash-filter input {
+    background-color: #0f172a !important;
+    color: #f1f5f9 !important;
+    border-color: #334155 !important;
+}

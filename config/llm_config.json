@@ -1,0 +1,23 @@
+{
+  "mode": "off",
+  "privacy_level": "summary_only",
+  "timeout_sec": 360,
+  "gemini": {
+    "api_key_env": "GEMINI_API_KEY",
+    "api_key_override": "",
+    "model": "gemini-2.5-flash",
+    "temperature": 0.2,
+    "max_output_tokens": 16384,
+    "thinking_budget": 2048
+  },
+  "internal": {
+    "base_url": "http://localhost:8000/v1",
+    "api_key_env": "INTERNAL_LLM_API_KEY",
+    "api_key_override": "",
+    "model": "company-llm",
+    "temperature": 0.2,
+    "max_tokens": 4096,
+    "verify_ssl": false,
+    "custom_headers": {}
+  }
+}

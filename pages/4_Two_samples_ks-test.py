@@ -5,34 +5,15 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import numpy as np
 import pandas as pd
-import plotly.express as px
 from scipy import stats
-import os
-import tempfile
-import re
-from html2image import Html2Image
 
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (디자인 100% 일치용) ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
-
-def component_to_html(d):
-    if d is None: return ""
-    if isinstance(d, (str, int, float)): return str(d)
-    if isinstance(d, list): return "".join([component_to_html(c) for c in d])
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+from omt_ui.common import (
+    apply_plotly_theme,
+    build_offline_html_report,
+    component_to_html,
+    parse_numeric_text,
+    render_html_to_png_bytes,
+)
 
 register_page(__name__, name="2-Sample KS 검정", title="2-Sample KS 검정")
 
@@ -146,9 +127,9 @@ layout = html.Div(
             }
         ),
 
-        # 로딩 스피너
+        # 로딩 스피너 (페이지 고유 ID 부여)
         dcc.Loading(
-            id="loading-spinner",
+            id="ks-loading-spinner",
             type="circle",
             children=[
                 # 이미지 다운로드 버튼 영역 추가
@@ -197,23 +178,22 @@ def fill_ks_sample_example(_s, _c):
      Output('ks-stats-results-output', 'children'),
      Output('ks-stats-download-store', 'data'),
      Output('ks-stats-download-btn', 'style')],
-    [Input('ks-run-analysis-button', 'n_clicks')],
+    [Input('ks-run-analysis-button', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('ks-data-input-area-1', 'value'),
      State('ks-data-input-area-2', 'value'),
      State('ks-hypothesis-selection-radio', 'value'),
      State('ks-significance-level-input', 'value'),
      State('ks-data-preprocessing-radio', 'value')]
 )
-def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_hypothesis, alpha_level, preprocessing):
+def update_ks_test_analysis(n_clicks, theme_data, data_string_1, data_string_2, alternative_hypothesis, alpha_level, preprocessing):
+    theme = str(theme_data or 'light')
     # 버튼이 클릭되지 않았거나 입력이 없으면 빈 상태 반환
-    if n_clicks == 0 or not (data_string_1 or data_string_2):
+    if not n_clicks or not (data_string_1 or data_string_2):
         empty_fig = go.Figure()
         empty_fig.update_layout(
             title="두 데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
             xaxis={'visible': False},
             yaxis={'visible': False},
             annotations=[{
@@ -221,47 +201,43 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
                 'xref': 'paper',
                 'yref': 'paper',
                 'showarrow': False,
-                'font': {'size': 15, 'color': '#888'}
+                'font': {'size': 15}
             }]
         )
-        return empty_fig, "분석 대기 중...", None, {'display': 'none'}
+        return apply_plotly_theme(empty_fig, theme), "분석 대기 중...", None, {'display': 'none'}
 
-    # 입력된 텍스트 데이터를 파싱
+    # 입력된 텍스트 데이터를 파싱 (헤더 자동 스킵 및 천단위 쉼표 지원)
     def parse_data(data_str, sample_name):
-        try:
-            lines = data_str.strip().split('\n')
-            data = [float(line.strip()) for line in lines if line.strip()]
-            if not data:
-                raise ValueError(f"{sample_name} 데이터가 없습니다.")
-            return np.array(data)
-        except ValueError as e:
-            raise ValueError(f"오류: {sample_name} 데이터를 파싱할 수 없습니다. 숫자만 입력하세요. ({e})")
+        arr = parse_numeric_text(data_str)
+        if len(arr) == 0:
+            raise ValueError(f"{sample_name} 데이터가 없습니다.")
+        return arr
 
     try:
         data1 = parse_data(data_string_1, "Sample 1")
         data2 = parse_data(data_string_2, "Sample 2")
     except ValueError as e:
         error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
-        return error_fig, html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        error_fig.update_layout(height=160, xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': str(e), 'showarrow': False}])
+        return apply_plotly_theme(error_fig, theme), html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
-    # 최소 1개 이상의 데이터 필요
+    # 최소 2개 이상 권장, n=1일 때도 표준편차 NaN 없이 안전 처리
     if len(data1) < 1 or len(data2) < 1:
         error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '분석을 위해 각 샘플에 1개 이상의 데이터가 필요합니다.', 'showarrow': False}])
-        return error_fig, html.Div(f"오류: 각 샘플에 1개 이상의 데이터가 필요합니다. (데이터 1: {len(data1)}개, 데이터 2: {len(data2)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        error_fig.update_layout(height=160, xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '분석을 위해 각 샘플에 1개 이상의 데이터가 필요합니다.', 'showarrow': False}])
+        return apply_plotly_theme(error_fig, theme), html.Div(f"오류: 각 샘플에 1개 이상의 데이터가 필요합니다. (데이터 1: {len(data1)}개, 데이터 2: {len(data2)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 유의수준 파싱
     try:
         if alpha_level is None:
-            alpha_level = 0.05 # 기본값
+            alpha_level = 0.05
         alpha_level_float = float(alpha_level)
         if not (0 < alpha_level_float < 1):
             raise ValueError("유의수준은 0과 1 사이여야 합니다.")
     except (ValueError, TypeError) as e:
         error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
-        return error_fig, html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        error_fig.update_layout(height=160, xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
+        return apply_plotly_theme(error_fig, theme), html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 데이터 전처리
     data1_processed = np.copy(data1)
@@ -270,10 +246,20 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
     if preprocessing == 'remove_mean':
         data1_processed -= np.mean(data1)
         data2_processed -= np.mean(data2)
-        preprocessing_text = "평균 제거 (위치 보정)"
+        preprocessing_text = "평균 제거 (위치 보정 · 참고: 표본 평균 추정으로 P-값이 다소 보수적일 수 있음)"
 
     # --- 2-Sample KS-Test ---
-    ks_stat, ks_p_value = stats.ks_2samp(data1_processed, data2_processed, alternative=alternative_hypothesis)
+    # SciPy ks_2samp의 alternative='greater'는 CDF F1(x) > F2(x) (즉, X1이 확률적으로 더 작음)을 검정하므로
+    # UI의 확률적 대소(X1 >_st X2 ↔ F1 < F2)와 방향을 정확히 반전 매핑합니다.
+    scipy_alt = {
+        'two-sided': 'two-sided',
+        'greater': 'less',
+        'less': 'greater',
+    }.get(alternative_hypothesis, 'two-sided')
+    ks_stat, ks_p_value = stats.ks_2samp(data1_processed, data2_processed, alternative=scipy_alt)
+
+    std1_str = f"{np.std(data1, ddof=1):.4f}" if len(data1) > 1 else "N/A (n=1)"
+    std2_str = f"{np.std(data2, ddof=1):.4f}" if len(data2) > 1 else "N/A (n=1)"
 
     # --- 통계 결과 Div 생성 ---
     stats_div_children = [
@@ -281,7 +267,7 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
         html.Table([
             html.Tr([html.Td("데이터 개수 (N)"), html.Td(f"{len(data1)}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("평균 (Mean)"), html.Td(f"{np.mean(data1):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-            html.Tr([html.Td("표준편차 (StDev)"), html.Td(f"{np.std(data1, ddof=1):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+            html.Tr([html.Td("표준편차 (StDev)"), html.Td(std1_str, style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("최소값 (Min)"), html.Td(f"{np.min(data1):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("최대값 (Max)"), html.Td(f"{np.max(data1):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
         ], style={'width': '300px'}),
@@ -290,7 +276,7 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
         html.Table([
             html.Tr([html.Td("데이터 개수 (N)"), html.Td(f"{len(data2)}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("평균 (Mean)"), html.Td(f"{np.mean(data2):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
-            html.Tr([html.Td("표준편차 (StDev)"), html.Td(f"{np.std(data2, ddof=1):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
+            html.Tr([html.Td("표준편차 (StDev)"), html.Td(std2_str, style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("최소값 (Min)"), html.Td(f"{np.min(data2):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
             html.Tr([html.Td("최대값 (Max)"), html.Td(f"{np.max(data2):.4f}", style={'textAlign': 'right', 'fontWeight': 'bold'})]),
         ], style={'width': '300px'}),
@@ -366,60 +352,26 @@ def update_ks_test_analysis(n_clicks, data_string_1, data_string_2, alternative_
         height=500,
         bargap=0.01
     )
+    fig = apply_plotly_theme(fig, theme)
 
     return fig, stats_div, stats_div, {'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px', 'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'marginTop': '10px', 'cursor': 'pointer'}
 
-# --- 분석 결과 다운로드 콜백 (html2image 사용) ---
+
+# --- 분석 결과 다운로드 콜백 (안전 격리 PNG / 폐쇄망 HTML 폴백) ---
 @dash.callback(
     Output("ks-stats-download-component", "data"),
     Input("ks-stats-download-btn", "n_clicks"),
     State('ks-stats-download-store', 'data'),
+    State('ks-plot-graph', 'figure'),
     prevent_initial_call=True
 )
-def download_stats_image_final_ks(n_clicks, component_dict):
-    if not component_dict: return None
-    
-    # Dash 컴포넌트 dict를 HTML 문자열로 정밀 변환
+def download_stats_image_final_ks(n_clicks, component_dict, fig_dict):
+    if not n_clicks or not component_dict:
+        return None
     inner_html = component_to_html(component_dict)
-    
-    # 캡처를 위한 전체 HTML 구성 (Bootstrap 포함)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
-        <style>
-            body {{ 
-                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-                padding: 40px; 
-                background-color: white; 
-                width: 600px;
-            }}
-            .stats-container {{
-                padding: 20px;
-                background-color: #f9f9f9;
-                border-radius: 5px;
-                border: 1px solid #eee;
-            }}
-        </style>
-    </head>
-    <body>
-        <div class="stats-container">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
-
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        output_name = "ks_stats_report.png"
-        # 잘리지 않도록 넉넉한 높이 설정
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(640, 1000))
-        
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "ks_test_report.png")
-    return None
+    png_bytes, _ = render_html_to_png_bytes(inner_html, width=680, height=1000)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "ks_test_report.png")
+    fig_obj = go.Figure(fig_dict) if fig_dict else None
+    html_rep = build_offline_html_report("2-표본 KS 검정 분석 보고서", inner_html, fig=fig_obj)
+    return dict(content=html_rep, filename="ks_test_report.html")

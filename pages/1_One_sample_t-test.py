@@ -7,34 +7,79 @@ from plotly.subplots import make_subplots
 import numpy as np
 from scipy import stats
 import plotly.express as px
-import os
-import tempfile
-import re
-from html2image import Html2Image
+
+from omt_ui.common import (
+    component_to_html,
+    apply_plotly_theme,
+    build_offline_html_report,
+    render_html_to_png_bytes,
+    parse_numeric_text,
+)
 
 register_page(__name__, name="1-Sample t 검정", title="1-Sample t 검정")
 
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (디자인 100% 일치용) ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
 
-def component_to_html(d):
-    if d is None: return ""
-    if isinstance(d, (str, int, float)): return str(d)
-    if isinstance(d, list): return "".join([component_to_html(c) for c in d])
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+def _make_message_fig(title, text="", theme="light", height=160):
+    """안내 또는 오류 메시지용 빈 Plotly Figure를 생성하고 현재 테마를 적용합니다."""
+    fig = go.Figure()
+    annotations = []
+    if text:
+        annotations.append({
+            'text': text,
+            'xref': 'paper',
+            'yref': 'paper',
+            'showarrow': False,
+            'font': {'size': 15}
+        })
+    fig.update_layout(
+        title=title,
+        height=height,
+        xaxis={'visible': False},
+        yaxis={'visible': False},
+        annotations=annotations,
+    )
+    return apply_plotly_theme(fig, theme)
+
+
+def calculate_one_sample_power(n_val, diff_val, std_val, alpha, alternative):
+    """
+    1표본 t-검정 검정력(Power)을 계산합니다.
+    - 단측 검정('greater', 'less')에서는 방향 부호를 보존합니다.
+    - scipy.stats.nct.cdf가 NaN이거나 수치 불안정 시 정규 근사로 자동 폴백합니다.
+    """
+    if n_val < 2 or std_val <= 0 or not np.isfinite(std_val):
+        return np.nan
+    df_v = n_val - 1
+    if alternative == 'two-sided':
+        effect_d = abs(diff_val) / std_val
+    elif alternative == 'greater':
+        effect_d = diff_val / std_val
+    elif alternative == 'less':
+        effect_d = -diff_val / std_val
+    else:
+        effect_d = abs(diff_val) / std_val
+
+    nc = effect_d * np.sqrt(n_val)
+    try:
+        if alternative == 'two-sided':
+            t_c = stats.t.ppf(1.0 - alpha / 2.0, df_v)
+            pw = 1.0 - stats.nct.cdf(t_c, df_v, nc) + stats.nct.cdf(-t_c, df_v, nc)
+        else:
+            t_c = stats.t.ppf(1.0 - alpha, df_v)
+            pw = 1.0 - stats.nct.cdf(t_c, df_v, nc)
+        pw = float(pw)
+        if not np.isfinite(pw) or pw < -1e-6 or pw > 1.0 + 1e-6:
+            raise ValueError("nct.cdf 수치 불안정")
+        return float(np.clip(pw, 0.0, 1.0))
+    except (ValueError, FloatingPointError, OverflowError):
+        # nct.cdf NaN 또는 수치 오류 시 정규 근사 폴백
+        if alternative == 'two-sided':
+            z_c = stats.norm.ppf(1.0 - alpha / 2.0)
+            pw = (1.0 - stats.norm.cdf(z_c - nc)) + stats.norm.cdf(-z_c - nc)
+        else:
+            z_c = stats.norm.ppf(1.0 - alpha)
+            pw = 1.0 - stats.norm.cdf(z_c - nc)
+        return float(np.clip(float(pw), 0.0, 1.0))
 
 
 # 앱 레이아웃 정의
@@ -160,68 +205,53 @@ def fill_one_sample_example(_s, _c):
     return dash.no_update, dash.no_update
 
 
-# 콜백: 버튼 클릭 시 그래프 및 통계 업데이트
+# 콜백: 버튼 클릭 또는 테마 변경 시 그래프 및 통계 업데이트
 @dash.callback(
     [Output('home-normality-plot-graph', 'figure'), 
      Output('home-stats-results-output', 'children'),
      Output('home-stats-download-store', 'data'),
      Output('home-stats-download-btn', 'style')],
-    [Input('home-run-analysis-button', 'n_clicks')],
+    [Input('home-run-analysis-button', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('home-data-input-area', 'value'),
      State('home-hypothesized-mean-input', 'value'),
      State('home-hypothesis-selection-radio', 'value'),
      State('home-significance-level-input', 'value')]
 )
-def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis, alpha_level):
+def update_one_sample_analysis(n_clicks, theme, data_string, hypo_mean, null_hypothesis, alpha_level):
     # 버튼이 클릭되지 않았거나 입력이 없으면 빈 상태 반환
-    if n_clicks == 0 or not data_string:
-        empty_fig = go.Figure()
-        empty_fig.update_layout(
-            title="데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+    if not n_clicks or not data_string:
+        empty_fig = _make_message_fig(
+            "데이터를 입력하고 '분석 실행' 버튼을 클릭하세요.",
+            "결과가 여기에 표시됩니다.",
+            theme=theme,
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
-            xaxis={'visible': False},
-            yaxis={'visible': False},
-            annotations=[{
-                'text': '결과가 여기에 표시됩니다.',
-                'xref': 'paper',
-                'yref': 'paper',
-                'showarrow': False,
-                'font': {'size': 15, 'color': '#888'}
-            }]
         )
         return empty_fig, "분석 대기 중...", None, {'display': 'none'}
 
-    # 입력된 텍스트 데이터를 파싱
+    # 입력된 텍스트 데이터를 파싱 (엑셀 헤더 자동 스킵 · 천단위 쉼표 지원)
     try:
-        lines = data_string.strip().split('\n')
-        data = [float(line.strip()) for line in lines if line.strip()]
-        if not data:
-             raise ValueError("데이터가 없습니다.")
-        data = np.array(data)
+        data = parse_numeric_text(data_string)
+        if len(data) == 0:
+            raise ValueError("데이터가 없습니다.")
     except ValueError as e:
-        error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'데이터 파싱 오류: {e}', 'showarrow': False}])
+        error_fig = _make_message_fig("입력 오류", f"데이터 파싱 오류: {e}", theme=theme, height=160)
         return error_fig, html.Div(str(e), style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # t-검정 및 신뢰구간을 위해 최소 2개 이상의 데이터 필요
     if len(data) < 2:
-        error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="데이터 부족", annotations=[{'text': '분석을 위해 2개 이상의 데이터가 필요합니다.', 'showarrow': False}])
+        error_fig = _make_message_fig("데이터 부족", "분석을 위해 2개 이상의 데이터가 필요합니다.", theme=theme, height=160)
         return error_fig, html.Div(f"오류: 2개 이상의 데이터가 필요합니다. (현재 {len(data)}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 유의수준 파싱
     try:
         if alpha_level is None:
-            alpha_level = 0.05 # 기본값
+            alpha_level = 0.05  # 기본값
         alpha_level_float = float(alpha_level)
         if not (0 < alpha_level_float < 1.0):
             raise ValueError("유의수준은 0과 1 사이여야 합니다.")
     except (ValueError, TypeError) as e:
-        error_fig = go.Figure()
-        error_fig.update_layout(height=160, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', font=dict(color='#888'), xaxis=dict(visible=False), yaxis=dict(visible=False), title="입력 오류", annotations=[{'text': f'유의 수준 값 오류: {e}', 'showarrow': False}])
+        error_fig = _make_message_fig("입력 오류", f"유의 수준 값 오류: {e}", theme=theme, height=160)
         return error_fig, html.Div(f"오류: 유의 수준이 올바르지 않습니다. (입력값: {alpha_level})", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     conf_level_float = round((1 - alpha_level_float) * 100, 1)
@@ -288,36 +318,40 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
                     except Exception:
                         pass
 
-                # 관측 효과크기 기준 검정력(Power) 및 80%/90% 달성 필요 표본 크기(N) 계산
-                effect_d = abs(mean - hypo_mean_float) / std if std > 0 else 0.0
-                power_section = []
-                if effect_d > 1e-6:
-                    def calc_1s_power(n_val):
-                        df_v = n_val - 1
-                        nc = effect_d * np.sqrt(n_val)
-                        if alternative_hypothesis == 'two-sided':
-                            t_c = stats.t.ppf(1.0 - alpha_level_float / 2.0, df_v)
-                            return float(1.0 - stats.nct.cdf(t_c, df_v, nc) + stats.nct.cdf(-t_c, df_v, nc))
-                        else:
-                            t_c = stats.t.ppf(1.0 - alpha_level_float, df_v)
-                            return float(1.0 - stats.nct.cdf(t_c, df_v, nc))
+                # 관측 효과크기 기준 검정력(Power) 및 80%/90% 달성 필요 표본 크기(N) 계산 (단측 방향 부호 보존)
+                diff_from_mu0 = mean - hypo_mean_float
+                if alternative_hypothesis == 'two-sided':
+                    effect_d_dir = abs(diff_from_mu0) / std if std > 0 else 0.0
+                elif alternative_hypothesis == 'greater':
+                    effect_d_dir = diff_from_mu0 / std if std > 0 else 0.0
+                else:  # 'less'
+                    effect_d_dir = -diff_from_mu0 / std if std > 0 else 0.0
 
-                    obs_power = calc_1s_power(n)
+                power_section = []
+                if abs(effect_d_dir) > 1e-6:
+                    obs_power = calculate_one_sample_power(n, diff_from_mu0, std, alpha_level_float, alternative_hypothesis)
                     req_n80, req_n90 = None, None
-                    for cand_n in range(2, 2001):
-                        pw = calc_1s_power(cand_n)
-                        if req_n80 is None and pw >= 0.80:
-                            req_n80 = cand_n
-                        if req_n90 is None and pw >= 0.90:
-                            req_n90 = cand_n
-                            break
+                    if effect_d_dir > 1e-6:
+                        for cand_n in range(2, 2001):
+                            pw = calculate_one_sample_power(cand_n, diff_from_mu0, std, alpha_level_float, alternative_hypothesis)
+                            if req_n80 is None and pw >= 0.80:
+                                req_n80 = cand_n
+                            if req_n90 is None and pw >= 0.90:
+                                req_n90 = cand_n
+                                break
+                        n80_txt = f"{req_n80}개" if req_n80 else "2000+개"
+                        n90_txt = f"{req_n90}개" if req_n90 else "2000+개"
+                    else:
+                        n80_txt = "산출 불가 (대립가설과 반대 방향)"
+                        n90_txt = "산출 불가 (대립가설과 반대 방향)"
+
                     power_section = [
                         html.H5("⚡ 검정력 및 필요 표본 크기 (Power & Sample Size)", style={'marginTop': '15px'}),
                         html.P(
-                            f"관측된 차이(|x̄ - μ₀| = {abs(mean - hypo_mean_float):.4f}, 효과크기 d = {effect_d:.3f}) 기준: "
+                            f"관측된 차이(x̄ - μ₀ = {diff_from_mu0:.4f}, 방향 효과크기 d = {effect_d_dir:.3f}) 기준: "
                             f"현재 검정력(Power) = {obs_power*100:.1f}%  |  "
-                            f"80% 검정력 필요 샘플 수 N = {req_n80 if req_n80 else '2000+'}개  |  "
-                            f"90% 검정력 필요 샘플 수 N = {req_n90 if req_n90 else '2000+'}개",
+                            f"80% 검정력 필요 샘플 수 N = {n80_txt}  |  "
+                            f"90% 검정력 필요 샘플 수 N = {n90_txt}",
                             style={'color': '#334155', 'fontSize': '14px'}
                         )
                     ]
@@ -442,88 +476,60 @@ def update_one_sample_analysis(n_clicks, data_string, hypo_mean, null_hypothesis
     fig.update_xaxes(title_text="평균 신뢰 구간(Confidence Interval)", row=2, col=2)
 
     # 가설 평균이 있을 경우, 박스 플롯과 신뢰구간 그래프에 선 추가
-    if hypo_mean is not None and str(hypo_mean).strip() != '' and not np.isnan(float(hypo_mean)):
+    if hypo_mean is not None and str(hypo_mean).strip() != '':
         try:
             hypo_mean_float = float(hypo_mean)
-            fig.add_hline(y=hypo_mean_float, line_dash="dot", line_color="green",
-                          annotation=dict(
-                              text=f"가설 평균: {hypo_mean}",
-                              font=dict(color="green")
-                          ),
-                          annotation_position="bottom right",
-                          row=2, col=1)
-            # 신뢰구간 플롯에는 수직선(vline)으로 가설 평균 표시
-            fig.add_vline(x=hypo_mean_float, line_dash="dot", line_color="green", 
-                          annotation=dict(
-                              text=f"가설 평균: {hypo_mean}",
-                              font=dict(color="green")
-                          ),
-                          annotation_position="top right",
-                          row=2, col=2)
+            if np.isfinite(hypo_mean_float):
+                fig.add_hline(y=hypo_mean_float, line_dash="dot", line_color="green",
+                              annotation=dict(
+                                  text=f"가설 평균: {hypo_mean}",
+                                  font=dict(color="green")
+                              ),
+                              annotation_position="bottom right",
+                              row=2, col=1)
+                # 신뢰구간 플롯에는 수직선(vline)으로 가설 평균 표시
+                fig.add_vline(x=hypo_mean_float, line_dash="dot", line_color="green",
+                              annotation=dict(
+                                  text=f"가설 평균: {hypo_mean}",
+                                  font=dict(color="green")
+                              ),
+                              annotation_position="top right",
+                              row=2, col=2)
         except (ValueError, TypeError):
-            pass # hypo_mean이 숫자가 아니면 무시
+            pass  # hypo_mean이 숫자가 아니면 무시
 
     fig.update_layout(
         title_text=f"<b>데이터 정규성 검정 결과</b><br>(Shapiro-Wilk P-value: {f'{shapiro_p:.4f}' if shapiro_p is not None else 'N/A'})",
         title_x=0.5,
         showlegend=False,
-        height=800, # 그래프 높이 조정
+        height=800,  # 그래프 높이 조정
         bargap=0.01
     )
+    apply_plotly_theme(fig, theme)
 
-    return fig, stats_div, stats_div, {'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px', 'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer'}
+    # 안전한 이스케이프 HTML 문자열로 직렬화하여 Store에 저장
+    stats_html = component_to_html(stats_div)
+    return fig, stats_div, stats_html, {'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px', 'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer'}
 
-# --- 분석 결과 다운로드 콜백 (html2image 사용) ---
+
+# --- 분석 결과 다운로드 콜백 (PNG 우선, 미설치/실패 시 오프라인 HTML 폴백) ---
 @dash.callback(
     Output("home-stats-download-component", "data"),
     Input("home-stats-download-btn", "n_clicks"),
     State('home-stats-download-store', 'data'),
     prevent_initial_call=True
 )
-def download_stats_image_final(n_clicks, component_dict):
-    if not component_dict: return None
-    
-    # Dash 컴포넌트 dict를 HTML 문자열로 정밀 변환
-    inner_html = component_to_html(component_dict)
-    
-    # 캡처를 위한 전체 HTML 구성 (Bootstrap 포함)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
-        <style>
-            body {{ 
-                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-                padding: 40px; 
-                background-color: white; 
-                width: 600px;
-            }}
-            .stats-container {{
-                padding: 20px;
-                background-color: #f9f9f9;
-                border-radius: 5px;
-                border: 1px solid #eee;
-            }}
-        </style>
-    </head>
-    <body>
-        <div class="stats-container">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
+def download_stats_image_final(n_clicks, stats_html):
+    if not n_clicks or not stats_html:
+        return dash.no_update
 
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        output_name = "stats_report.png"
-        # 잘리지 않도록 넉넉한 높이 설정
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(640, 1000))
-        
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "one_sample_t_test_report.png")
-    return None
+    inner_html = stats_html if isinstance(stats_html, str) else component_to_html(stats_html)
+    body_html = f'<div style="padding:20px;background-color:#f9f9f9;border-radius:6px;border:1px solid #e2e8f0;">{inner_html}</div>'
+
+    png_bytes, _err = render_html_to_png_bytes(body_html, width=720, height=1100)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "one_sample_t_test_report.png")
+
+    # html2image 미설치 또는 캡처 불가 시 폐쇄망 호환 오프라인 HTML 보고서로 자동 폴백
+    offline_html = build_offline_html_report("1표본 t-검정 분석 보고서", inner_html)
+    return dcc.send_string(offline_html, "one_sample_t_test_report.html")

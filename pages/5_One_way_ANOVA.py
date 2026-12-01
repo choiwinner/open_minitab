@@ -6,39 +6,52 @@ from plotly.subplots import make_subplots
 import numpy as np
 import pandas as pd
 from scipy import stats
-import os
-import tempfile
-import re
-from html2image import Html2Image
+
+from omt_ui.common import (
+    apply_plotly_theme,
+    build_offline_html_report,
+    component_to_html,
+    parse_numeric_text,
+    render_html_to_png_bytes,
+)
 
 register_page(__name__, path='/anova', name='일원 분산분석 (ANOVA)', title='일원 분산분석 (One-way ANOVA)')
 
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (리포트 이미지 다운로드용) ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
 
-def component_to_html(d):
-    if d is None:
-        return ""
-    if isinstance(d, (str, int, float)):
-        return str(d)
-    if isinstance(d, list):
-        return "".join([component_to_html(c) for c in d])
-    if hasattr(d, 'to_plotly_json'):
-        d = d.to_plotly_json()
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+def calc_games_howell(groups, alpha=0.05):
+    """이분산(Welch's ANOVA)에 대응하는 Games-Howell 사후 다중 비교를 계산합니다."""
+    k = len(groups)
+    ns = [len(g) for g in groups]
+    means = [float(np.mean(g)) for g in groups]
+    vars_ = [float(np.var(g, ddof=1)) for g in groups]
+
+    p_mat = np.ones((k, k), dtype=float)
+    ci_low = np.zeros((k, k), dtype=float)
+    ci_high = np.zeros((k, k), dtype=float)
+
+    for i in range(k):
+        for j in range(i + 1, k):
+            diff = means[j] - means[i]
+            v_i = vars_[i] / ns[i]
+            v_j = vars_[j] / ns[j]
+            se = np.sqrt(v_i + v_j)
+            if se <= 1e-12:
+                p_val = 1.0 if abs(diff) <= 1e-12 else 0.0
+                lo, hi = diff, diff
+            else:
+                denom = (v_i ** 2) / max(1, ns[i] - 1) + (v_j ** 2) / max(1, ns[j] - 1)
+                df_w = ((v_i + v_j) ** 2) / denom if denom > 1e-18 else float(ns[i] + ns[j] - 2)
+                df_w = max(1.0, float(df_w))
+                q_stat = abs(diff) * np.sqrt(2.0) / se
+                p_val = float(stats.studentized_range.sf(q_stat, k, df_w))
+                q_crit = float(stats.studentized_range.ppf(1.0 - alpha, k, df_w))
+                margin = (q_crit / np.sqrt(2.0)) * se
+                lo, hi = diff - margin, diff + margin
+            p_mat[j, i] = p_mat[i, j] = p_val
+            ci_low[j, i], ci_high[j, i] = lo, hi
+            ci_low[i, j], ci_high[i, j] = -hi, -lo
+
+    return p_mat, ci_low, ci_high
 
 
 # --- Welch's ANOVA 계산 헬퍼 함수 ---
@@ -65,36 +78,46 @@ def calc_welch_anova(groups):
     return f_welch, df1, df2, p_welch
 
 
-# --- Tukey HSD 그룹 문자(A, B, C...) 할당 헬퍼 함수 ---
+# --- 사후 검정 그룹 문자(A, B, C...) 할당 헬퍼 함수 (표준 최대 클리크 알고리즘) ---
 def assign_tukey_letters(means, p_matrix, alpha):
-    """평균 내림차순으로 정렬한 뒤 유의차가 없는 그룹끼리 같은 문자를 부여합니다."""
+    """
+    평균 내림차순으로 정렬된 그룹들에 대해 유의차 없음(p >= alpha) 그래프의
+    모든 최대 클리크(Maximal Clique)를 Bron-Kerbosch 알고리즘으로 구해 중복 없이 문자를 할당합니다.
+    """
     k = len(means)
-    order = np.argsort(-np.array(means))  # 평균 내림차순 인덱스
-    clusters = []
+    order = list(np.argsort(-np.asarray(means, dtype=float)))
+    rank_pos = {node: pos for pos, node in enumerate(order)}
 
-    # 클리크 기반 그룹 문자 생성
-    for idx in order:
-        added = False
-        for cluster in clusters:
-            if all(p_matrix[idx, member] >= alpha for member in cluster):
-                cluster.append(idx)
-                added = True
-        if not added:
-            # 기존 멤버들과 함께 묶일 수 있는 새 클러스터 구성
-            new_cluster = [idx]
-            for other in order:
-                if other != idx and all(p_matrix[other, m] >= alpha for m in new_cluster):
-                    new_cluster.append(other)
-            # 이미 동일한 집합이 있는지 확인
-            if not any(set(new_cluster).issubset(set(c)) for c in clusters):
-                clusters.append(new_cluster)
+    # 인접 리스트: p >= alpha (유의차 없음)인 쌍 연결
+    adj = {i: set() for i in range(k)}
+    for i in range(k):
+        for j in range(i + 1, k):
+            if float(p_matrix[i, j]) >= alpha:
+                adj[i].add(j)
+                adj[j].add(i)
+
+    cliques = []
+
+    def _bk(r_set, p_set, x_set):
+        if not p_set and not x_set:
+            cliques.append(sorted(r_set, key=lambda idx: rank_pos[idx]))
+            return
+        for v in list(p_set):
+            _bk(r_set | {v}, p_set & adj[v], x_set & adj[v])
+            p_set.remove(v)
+            x_set.add(v)
+
+    _bk(set(), set(range(k)), set())
+    # 대표 평균(최고 순위 → 평균 내림차순) 순으로 클리크 정렬
+    cliques.sort(key=lambda c: (min(rank_pos[i] for i in c), -np.mean([means[i] for i in c])))
 
     letters = ["" for _ in range(k)]
     alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-    for c_idx, cluster in enumerate(clusters):
+    for c_idx, clique in enumerate(cliques):
         ch = alphabet[c_idx % len(alphabet)]
-        for member in cluster:
-            letters[member] += ch
+        for member in clique:
+            if ch not in letters[member]:
+                letters[member] += ch
     for i in range(k):
         if not letters[i]:
             letters[i] = "A"
@@ -215,7 +238,8 @@ layout = html.Div(
      Output('anova-results-output', 'children'),
      Output('anova-download-store', 'data'),
      Output('anova-download-btn', 'style')],
-    [Input('run-anova-btn', 'n_clicks')],
+    [Input('run-anova-btn', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('anova-name-1', 'value'), State('anova-data-1', 'value'),
      State('anova-name-2', 'value'), State('anova-data-2', 'value'),
      State('anova-name-3', 'value'), State('anova-data-3', 'value'),
@@ -224,24 +248,22 @@ layout = html.Div(
      State('anova-alpha-slider', 'value'),
      State('anova-var-mode', 'value')]
 )
-def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, var_mode):
-    if n_clicks == 0:
+def run_anova_analysis(n_clicks, theme_data, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, var_mode):
+    theme = str(theme_data or 'light')
+    if not n_clicks:
         empty_fig = go.Figure()
         empty_fig.update_layout(
             title="그룹별 데이터를 입력하고 '일원 분산분석 실행' 버튼을 클릭하세요.",
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
             xaxis={'visible': False}, yaxis={'visible': False},
-            annotations=[{'text': '기본 예제 데이터가 입력되어 있습니다. 버튼을 눌러 바로 실행해 보세요.', 'xref': 'paper', 'yref': 'paper', 'showarrow': False, 'font': {'size': 15, 'color': '#888'}}]
+            annotations=[{'text': '기본 예제 데이터가 입력되어 있습니다. 버튼을 눌러 바로 실행해 보세요.', 'xref': 'paper', 'yref': 'paper', 'showarrow': False, 'font': {'size': 15}}]
         )
-        return empty_fig, "분석 대기 중... (상단의 '일원 분산분석 실행' 버튼을 클릭하세요)", None, {'display': 'none'}
+        return apply_plotly_theme(empty_fig, theme), "분석 대기 중... (상단의 '일원 분산분석 실행' 버튼을 클릭하세요)", None, {'display': 'none'}
 
     alpha_val = float(alpha) if alpha is not None else 0.05
     conf_level = (1.0 - alpha_val) * 100.0
 
-    # 입력된 그룹 데이터 파싱
+    # 입력된 그룹 데이터 파싱 (헤더 자동 스킵 및 천단위 쉼표 지원)
     raw_inputs = [(n1, d1, 1), (n2, d2, 2), (n3, d3, 3), (n4, d4, 4), (n5, d5, 5)]
     group_names = []
     groups = []
@@ -251,20 +273,20 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
             continue
         clean_name = (g_name.strip() if g_name and g_name.strip() else f"그룹 {idx}").replace("(선택)", "").strip()
         try:
-            vals = [float(tok) for tok in re.split(r'[\s,;]+', g_str.strip()) if tok]
-        except ValueError:
-            err = f"오류: '{clean_name}'에 숫자가 아닌 값이 포함되어 있습니다. 숫자만 입력해 주세요."
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            vals = parse_numeric_text(g_str)
+        except ValueError as e:
+            err = f"오류: '{clean_name}' 파싱 실패 ({e})"
+            return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
         if len(vals) < 2:
             err = f"오류: '{clean_name}'의 데이터 개수가 부족합니다 ({len(vals)}개). 그룹당 최소 2개 이상의 데이터가 필요합니다."
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
         group_names.append(clean_name)
         groups.append(np.array(vals, dtype=float))
 
     k = len(groups)
     if k < 2:
         err = "오류: 분산분석을 수행하려면 최소 2개(권장 3개) 이상의 그룹에 데이터를 입력해야 합니다."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 1. 그룹별 기술통계량 및 정규성 검정
     all_data = np.concatenate(groups)
@@ -313,25 +335,38 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
     active_p = p_welch if (use_welch and not np.isnan(p_welch)) else p_anova
     active_f = f_welch if (use_welch and not np.isnan(f_welch)) else f_stat
 
-    # Tukey HSD 다중 비교 수행
-    tukey_res = stats.tukey_hsd(*groups)
-    tukey_ci = tukey_res.confidence_interval(confidence_level=1.0 - alpha_val)
+    # 등분산 여부에 맞춘 사후 다중 비교 (등분산: Tukey HSD / 이분산 Welch: Games-Howell)
     means_list = [float(np.mean(g)) for g in groups]
-    letters = assign_tukey_letters(means_list, tukey_res.pvalue, alpha_val)
+    if use_welch:
+        posthoc_name = "Games-Howell (이분산)"
+        ph_p_mat, ph_ci_low, ph_ci_high = calc_games_howell(groups, alpha=alpha_val)
+    else:
+        posthoc_name = "Tukey HSD (등분산)"
+        tukey_res = stats.tukey_hsd(*groups)
+        tukey_ci = tukey_res.confidence_interval(confidence_level=1.0 - alpha_val)
+        ph_p_mat = tukey_res.pvalue
+        ph_ci_low = tukey_ci.low
+        ph_ci_high = tukey_ci.high
 
-    # 그룹별 요약 테이블 행 구성
+    letters = assign_tukey_letters(means_list, ph_p_mat, alpha_val)
+
+    # 그룹별 요약 테이블 행 구성 (Welch일 때는 개별 SD, Classic일 때는 합동 SD)
     summary_rows = []
     group_ci_lows, group_ci_highs = [], []
     normality_all_ok = True
+    ci_basis_label = "개별 SD" if use_welch else "합동 SD"
 
     for i, (g_name, g) in enumerate(zip(group_names, groups)):
         n_i = len(g)
         m_i = np.mean(g)
         sd_i = np.std(g, ddof=1)
-        # Minitab 방식: 합동 표준편차 기반 신뢰구간
-        se_pooled_i = s_pooled / np.sqrt(n_i) if not np.isnan(s_pooled) else sd_i / np.sqrt(n_i)
-        t_crit = stats.t.ppf(1.0 - alpha_val / 2.0, df_within)
-        ci_l, ci_u = m_i - t_crit * se_pooled_i, m_i + t_crit * se_pooled_i
+        if use_welch:
+            se_i = sd_i / np.sqrt(n_i)
+            t_crit = stats.t.ppf(1.0 - alpha_val / 2.0, max(1, n_i - 1))
+        else:
+            se_i = s_pooled / np.sqrt(n_i) if not np.isnan(s_pooled) else sd_i / np.sqrt(n_i)
+            t_crit = stats.t.ppf(1.0 - alpha_val / 2.0, df_within)
+        ci_l, ci_u = m_i - t_crit * se_i, m_i + t_crit * se_i
         group_ci_lows.append(ci_l)
         group_ci_highs.append(ci_u)
 
@@ -353,7 +388,7 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
             html.Td(sh_str, style={'textAlign': 'center'})
         ]))
 
-    # Tukey 쌍별 비교 테이블 행 및 그래프용 데이터 구성
+    # 사후 다중 비교 테이블 행 및 그래프용 데이터 구성
     tukey_rows = []
     pair_labels, pair_diffs, pair_lows, pair_highs, pair_sig = [], [], [], [], []
     sig_pairs_desc = []
@@ -361,9 +396,9 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
     for i in range(k):
         for j in range(i + 1, k):
             diff_ji = means_list[j] - means_list[i]
-            ci_l = float(tukey_ci.low[j, i])
-            ci_u = float(tukey_ci.high[j, i])
-            p_adj = float(tukey_res.pvalue[j, i])
+            ci_l = float(ph_ci_low[j, i])
+            ci_u = float(ph_ci_high[j, i])
+            p_adj = float(ph_p_mat[j, i])
             is_sig = p_adj < alpha_val
             label = f"{group_names[j]} - {group_names[i]}"
 
@@ -472,23 +507,23 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
             ], style={'flex': '1'})
         ], style={'display': 'flex', 'marginBottom': '20px'}),
 
-        # 2. 그룹별 기술통계량 및 Tukey 그룹 문자
-        html.H4(f"2. 그룹별 기술통계량 및 Tukey 그룹화 ({conf_level:.0f}% CI)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+        # 2. 그룹별 기술통계량 및 사후 그룹 문자
+        html.H4(f"2. 그룹별 기술통계량 및 {posthoc_name} 그룹화 ({conf_level:.0f}% CI)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
         html.Table([
             html.Thead(html.Tr([
                 html.Th("그룹 (Factor)"),
                 html.Th("N", style={'textAlign': 'center'}),
                 html.Th("평균 (Mean)", style={'textAlign': 'right'}),
                 html.Th("표준편차 (StDev)", style={'textAlign': 'right'}),
-                html.Th(f"{conf_level:.0f}% 신뢰구간 (합동 SD)", style={'textAlign': 'center'}),
-                html.Th("Tukey 그룹 문자", style={'textAlign': 'center'}),
+                html.Th(f"{conf_level:.0f}% 신뢰구간 ({ci_basis_label})", style={'textAlign': 'center'}),
+                html.Th("그룹 문자", style={'textAlign': 'center'}),
                 html.Th("정규성 (Shapiro P)", style={'textAlign': 'center'})
             ])),
             html.Tbody(summary_rows)
         ], className="table table-bordered", style={'width': '100%', 'marginBottom': '20px'}),
 
-        # 3. Tukey HSD 사후 검정 표
-        html.H4(f"3. Tukey HSD 사후 검정 (다중 비교, {conf_level:.0f}% 동시 신뢰구간)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+        # 3. 사후 검정 표
+        html.H4(f"3. {posthoc_name} 사후 검정 (다중 비교, {conf_level:.0f}% 동시 신뢰구간)", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
         html.Table([
             html.Thead(html.Tr([
                 html.Th("비교 쌍 (차이 = 그룹 J - 그룹 I)"),
@@ -583,12 +618,11 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
     fig.update_yaxes(title_text="잔차 (Residuals)", row=2, col=2)
 
     fig.update_layout(
-        title_text="<b>일원 분산분석 (One-way ANOVA) & Tukey 다중 비교 진단 그래프</b>",
-        title_x=0.5, height=850, plot_bgcolor='white',
+        title_text=f"<b>일원 분산분석 (One-way ANOVA) & {posthoc_name} 다중 비교 진단 그래프</b>",
+        title_x=0.5, height=850,
         margin=dict(l=50, r=40, t=80, b=50)
     )
-    fig.update_xaxes(showgrid=True, gridcolor='#eee')
-    fig.update_yaxes(showgrid=True, gridcolor='#eee')
+    fig = apply_plotly_theme(fig, theme)
 
     btn_style = {
         'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px',
@@ -597,41 +631,21 @@ def run_anova_analysis(n_clicks, n1, d1, n2, d2, n3, d3, n4, d4, n5, d5, alpha, 
     return fig, stats_div, stats_div, btn_style
 
 
-# --- 콜백: 리포트 이미지 다운로드 ---
+# --- 콜백: 리포트 다운로드 (안전 격리 PNG / 폐쇄망 HTML 폴백) ---
 @dash.callback(
     Output("anova-download-component", "data"),
     Input("anova-download-btn", "n_clicks"),
     State("anova-download-store", "data"),
+    State("anova-plot-graph", "figure"),
     prevent_initial_call=True
 )
-def download_anova_report(n_clicks, component_dict):
-    if not component_dict:
+def download_anova_report(n_clicks, component_dict, fig_dict):
+    if not n_clicks or not component_dict:
         return None
     inner_html = component_to_html(component_dict)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
-        <style>
-            body {{ font-family: 'Malgun Gothic', 'Segoe UI', sans-serif; padding: 35px; background-color: white; width: 820px; }}
-            .table th {{ background-color: #f1f3f5; }}
-        </style>
-    </head>
-    <body>
-        <div style="border: 1px solid #dee2e6; padding: 25px; border-radius: 8px; background-color: #fdfdfd;">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as _:
-        output_name = "anova_report.png"
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(880, 1500))
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "one_way_anova_report.png")
-    return None
+    png_bytes, _ = render_html_to_png_bytes(inner_html, width=880, height=1500)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "one_way_anova_report.png")
+    fig_obj = go.Figure(fig_dict) if fig_dict else None
+    html_rep = build_offline_html_report("일원 분산분석 (One-way ANOVA) 보고서", inner_html, fig=fig_obj)
+    return dict(content=html_rep, filename="one_way_anova_report.html")

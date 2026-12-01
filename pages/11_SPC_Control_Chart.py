@@ -4,10 +4,38 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import numpy as np
 from scipy.special import gammaln
-import re
 from datetime import datetime
 
+from omt_ui.common import (
+    component_to_html,
+    apply_plotly_theme,
+    build_offline_html_report,
+    parse_numeric_text,
+)
+
 register_page(__name__, path='/spc', name='SPC 관리도 (I-MR / Xbar-R)', title='SPC 관리도 분석')
+
+
+def _make_message_fig(title="", text="", theme="light", height=160):
+    """안내 또는 오류 메시지용 빈 Plotly Figure를 생성하고 현재 테마를 적용합니다."""
+    fig = go.Figure()
+    annotations = []
+    if text:
+        annotations.append({
+            'text': text,
+            'xref': 'paper',
+            'yref': 'paper',
+            'showarrow': False,
+            'font': {'size': 15}
+        })
+    fig.update_layout(
+        title=title,
+        height=height,
+        xaxis={'visible': False},
+        yaxis={'visible': False},
+        annotations=annotations,
+    )
+    return apply_plotly_theme(fig, theme)
 
 # 기본 예제 데이터 (30개 측정값, 18번째 점에 특수원인 이상점 포함)
 DEFAULT_SPC_DATA = """50.12
@@ -70,25 +98,30 @@ def get_c4(m):
 def detect_nelson_rules(series, cl, ucl, lcl, active_rules):
     """
     시계열에 대해 선택된 Nelson Rules 위반 인덱스와 사유를 반환합니다.
-    active_rules: ['rule1', 'rule2', 'rule3', 'rule4']
+    active_rules: ['rule1', 'rule2', 'rule3', 'rule4'] (빈 리스트 [] 허용)
+    부동소수점 오차에 의한 상수 데이터 오탐을 막기 위해 tol = 1e-12 * max(1.0, abs(cl))을 적용합니다.
     """
     n = len(series)
     violations = {}  # idx -> list of rule descriptions
+    if not active_rules:
+        return violations
+
+    tol = 1e-12 * max(1.0, abs(float(cl)))
 
     def add_v(idx, msg):
         violations.setdefault(idx, [])
         if msg not in violations[idx]:
             violations[idx].append(msg)
 
-    # Rule 1: 1점이 3시그마(UCL/LCL) 한계선 이탈
+    # Rule 1: 1점이 3시그마(UCL/LCL) 한계선 이탈 (부동소수점 허용 오차 tol 적용)
     if 'rule1' in active_rules:
         for i, val in enumerate(series):
-            if val > ucl or val < lcl:
+            if val > ucl + tol or val < lcl - tol:
                 add_v(i, "Rule 1 (3σ 한계선 이탈)")
 
     # Rule 2: 연속 9점이 중심선(CL)의 같은 쪽에 위치
     if 'rule2' in active_rules and n >= 9:
-        sides = [1 if v > cl else (-1 if v < cl else 0) for v in series]
+        sides = [1 if v > cl + tol else (-1 if v < cl - tol else 0) for v in series]
         run_len = 0
         prev_side = 0
         for i, s in enumerate(sides):
@@ -108,10 +141,10 @@ def detect_nelson_rules(series, cl, ucl, lcl, active_rules):
         inc_run = 1
         dec_run = 1
         for i in range(1, n):
-            if series[i] > series[i - 1]:
+            if series[i] > series[i - 1] + tol:
                 inc_run += 1
                 dec_run = 1
-            elif series[i] < series[i - 1]:
+            elif series[i] < series[i - 1] - tol:
                 dec_run += 1
                 inc_run = 1
             else:
@@ -126,9 +159,9 @@ def detect_nelson_rules(series, cl, ucl, lcl, active_rules):
     if 'rule4' in active_rules and n >= 14:
         dirs = []
         for i in range(1, n):
-            if series[i] > series[i - 1]:
+            if series[i] > series[i - 1] + tol:
                 dirs.append(1)
-            elif series[i] < series[i - 1]:
+            elif series[i] < series[i - 1] - tol:
                 dirs.append(-1)
             else:
                 dirs.append(0)
@@ -142,36 +175,6 @@ def detect_nelson_rules(series, cl, ucl, lcl, active_rules):
                 add_v(i + 1, "Rule 4 (연속 14점 교대 증감)")
 
     return violations
-
-
-def component_to_html(component):
-    if component is None or isinstance(component, bool):
-        return ""
-    if isinstance(component, (str, int, float)):
-        return str(component)
-    if isinstance(component, list):
-        return "".join(component_to_html(c) for c in component)
-    if hasattr(component, 'to_plotly_json'):
-        d = component.to_plotly_json()
-    elif isinstance(component, dict):
-        d = component
-    else:
-        return str(component)
-
-    tag_name = d.get('type', 'div').lower()
-    props = d.get('props', {})
-    style_dict = props.get('style', {})
-    style_parts = []
-    for k, v in style_dict.items():
-        k_kebab = re.sub('([A-Z])', r'-\1', k).lower()
-        style_parts.append(f"{k_kebab}:{v}")
-    style_str = f' style="{"; ".join(style_parts)}"' if style_parts else ""
-    class_name = props.get('className', '')
-    class_str = f' class="{class_name}"' if class_name else ""
-    children = props.get('children', [])
-    if tag_name in ['br', 'hr', 'img', 'input']:
-        return f"<{tag_name}{class_str}{style_str} />"
-    return f"<{tag_name}{class_str}{style_str}>{component_to_html(children)}</{tag_name}>"
 
 
 layout = html.Div(
@@ -300,45 +303,47 @@ def fill_spc_sample(_s, _c):
     Output('spc-download-store', 'data'),
     Output('spc-download-btn', 'style'),
     Input('spc-run-btn', 'n_clicks'),
+    Input('app-theme-store', 'data'),
     State('spc-data-input', 'value'),
     State('spc-subgroup-size', 'value'),
     State('spc-chart-mode', 'value'),
     State('spc-nelson-rules', 'value')
 )
-def run_spc_analysis(n_clicks, data_str, m_input, chart_mode, active_rules):
-    if n_clicks == 0 or not data_str or not data_str.strip():
-        empty_fig = go.Figure()
-        empty_fig.update_layout(
-            title="데이터를 입력하고 'SPC 관리도 분석 실행' 버튼을 클릭하세요.",
+def run_spc_analysis(n_clicks, theme, data_str, m_input, chart_mode, active_rules):
+    if not n_clicks or not data_str or not data_str.strip():
+        empty_fig = _make_message_fig(
+            "데이터를 입력하고 'SPC 관리도 분석 실행' 버튼을 클릭하세요.",
+            "기본 예제 데이터가 입력되어 있습니다. 버튼을 눌러 바로 실행해 보세요.",
+            theme=theme,
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'}, xaxis={'visible': False}, yaxis={'visible': False},
-            annotations=[{'text': '기본 예제 데이터가 입력되어 있습니다. 버튼을 눌러 바로 실행해 보세요.', 'xref': 'paper', 'yref': 'paper', 'showarrow': False, 'font': {'size': 15, 'color': '#888'}}]
         )
         return empty_fig, "분석 대기 중... (상단의 'SPC 관리도 분석 실행' 버튼을 클릭하세요)", None, {'display': 'none'}
 
     try:
-        vals = [float(tok) for tok in re.split(r'[\s,;]+', data_str.strip()) if tok]
-        data = np.array(vals, dtype=float)
-    except ValueError:
-        err = "오류: 숫자가 아닌 값이 포함되어 있습니다. 숫자만 입력해 주세요."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        data = parse_numeric_text(data_str)
+        if len(data) == 0:
+            raise ValueError("데이터가 없습니다.")
+    except ValueError as e:
+        err = f"오류: 숫자가 아닌 값이 포함되어 있습니다. 숫자만 입력해 주세요. ({e})"
+        return _make_message_fig("입력 오류", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     try:
         m = int(m_input) if m_input is not None else 1
         if m < 1 or m > 25:
             raise ValueError
-    except ValueError:
+    except (ValueError, TypeError):
         err = "오류: 부분군 크기(m)는 1에서 25 사이의 정수로 입력해 주세요."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return _make_message_fig("입력 오류", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     n_total = len(data)
-    active_rules = active_rules or ['rule1']
+    # Nelson Rules 전체 체크 해제([]) 시 강제 복원하지 않고 사용자 선택을 그대로 존중
+    active_rules = list(active_rules) if active_rules is not None else []
+    remainder_warning = None
 
     if m == 1:
         if n_total < 3:
             err = f"오류: I-MR 관리도를 생성하려면 최소 3개 이상의 데이터가 필요합니다. (현재 {n_total}개)"
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            return _make_message_fig("데이터 부족", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
         chart_title = "I-MR 관리도 (Individual - Moving Range Chart)"
         top_name = "개별값 (Individual, I)"
@@ -366,7 +371,16 @@ def run_spc_analysis(n_clicks, data_str, m_input, chart_mode, active_rules):
         k_groups = n_total // m
         if k_groups < 2:
             err = f"오류: 부분군 크기 m={m}일 때 최소 2개 이상의 부분군(데이터 {2*m}개 이상)이 필요합니다. (현재 {n_total}개)"
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+            return _make_message_fig("데이터 부족", err, theme=theme, height=140), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+        # 말단 잔여 표본 제외 안내 경고
+        if n_total % m != 0:
+            rem = n_total % m
+            used_n = k_groups * m
+            remainder_warning = html.Div(
+                f"⚠️ 부분군 분할 안내: 전체 데이터 {n_total}개 중 부분군 크기(m={m})로 나누어떨어지지 않는 말단 잔여 표본 {rem}개는 관리도 계산(부분군 {k_groups}개 = {used_n}개 데이터)에서 제외되었습니다.",
+                style={'padding': '10px 14px', 'backgroundColor': '#fff7ed', 'borderLeft': '4px solid #ea580c', 'borderRadius': '6px', 'color': '#9a3412', 'marginBottom': '16px', 'fontSize': '14px'}
+            )
 
         subgroups = [data[j * m:(j + 1) * m] for j in range(k_groups)]
         top_x = list(range(1, k_groups + 1))
@@ -409,6 +423,7 @@ def run_spc_analysis(n_clicks, data_str, m_input, chart_mode, active_rules):
             bot_lcl = max(0.0, bot_cl - 3.0 * sigma_s)
 
     sigma_overall = float(np.std(data, ddof=1))
+    is_zero_within = sigma_within <= 1e-12
 
     # 이상 원인 점 탐지 (상단 차트: 선택된 Nelson Rules 전체, 하단 차트: Rule 1 한계선 이탈)
     top_violations = detect_nelson_rules(top_y, top_cl, top_ucl, top_lcl, active_rules)
@@ -435,24 +450,46 @@ def run_spc_analysis(n_clicks, data_str, m_input, chart_mode, active_rules):
             html.Td(", ".join(reasons), style={'color': '#dc2626'})
         ]))
 
-    if in_control:
+    constant_notice = None
+    if is_zero_within and in_control:
+        verdict_color = "#0284c7"
+        verdict_title = "ℹ️ 변동 없음 (상수 데이터): 군내 변동(σ_within ≈ 0)이 감지되지 않았습니다."
+        verdict_desc = "모든 측정값이 동일하여 관리 한계선(UCL/LCL)이 중심선(CL)과 일치합니다. 계측기 해상도(소수 자릿수) 부족 또는 동일값 입력 여부를 확인하세요."
+    elif in_control:
         verdict_color = "#16a34a"
-        verdict_title = "✅ 공정 안정 판정 (In-Control): 탐지된 관리 이탈 점이 없습니다."
-        verdict_desc = "공정의 중심과 산포가 모두 통계적 관리 한계 내에서 안정적으로 유지되고 있습니다. 공정능력(Cpk) 분석을 진행하기에 적합한 상태입니다."
+        if not active_rules:
+            verdict_title = "ℹ️ 이상 원인 탐지 규칙 미선택: Nelson Rules 검사가 수행되지 않았습니다."
+            verdict_desc = "모든 Nelson Rules 항목이 체크 해제되어 있어 관리 한계선 이탈 및 패턴 검사를 생략했습니다. 탐지가 필요하면 우측 옵션에서 규칙을 선택하세요."
+        else:
+            verdict_title = "✅ 공정 안정 판정 (In-Control): 탐지된 관리 이탈 점이 없습니다."
+            verdict_desc = "공정의 중심과 산포가 모두 통계적 관리 한계 내에서 안정적으로 유지되고 있습니다. 공정능력(Cpk) 분석을 진행하기에 적합한 상태입니다."
     else:
         verdict_color = "#dc2626"
         total_v = len(top_violations) + len(bot_violations)
         verdict_title = f"🚨 관리 이탈 감지 (Out-of-Control): 총 {total_v}개의 점에서 특수 원인이 탐지되었습니다."
         verdict_desc = "아래 표와 그래프의 빨간색 다이아몬드(◆) 포인트를 확인하여 설비·자재·작업 조건의 이상 원인을 먼저 조사하고 조치하세요."
+        if is_zero_within:
+            constant_notice = html.Div(
+                "ℹ️ 군내 변동 없음 안내: 부분군 내 표준편차(σ_within ≈ 0)가 0으로 추정되어 상단 관리도의 UCL과 LCL이 중심선(CL)과 일치합니다. 계측기 해상도 또는 부분군 구성을 확인하세요.",
+                style={'padding': '10px 14px', 'backgroundColor': '#e0f2fe', 'borderLeft': '4px solid #0284c7', 'borderRadius': '6px', 'color': '#075985', 'marginBottom': '16px', 'fontSize': '14px'}
+            )
 
-    stats_div = html.Div([
+    empty_violation_msg = "선택된 Nelson Rules가 없어 위반 검사를 생략했습니다." if not active_rules else ("변동 없음 (상수 데이터 — 관리 이탈 없음)" if is_zero_within else "모든 점 정상 (위반 사항 없음)")
+
+    stats_children = [
         html.H3(f"📊 {chart_title} 분석 리포트", style={'textAlign': 'center', 'color': '#0056b3', 'marginBottom': '20px'}),
 
         html.Div([
             html.H5(verdict_title, style={'fontWeight': 'bold', 'color': verdict_color, 'marginBottom': '6px'}),
             html.P(verdict_desc, style={'marginBottom': '0'})
         ], style={'padding': '16px 20px', 'backgroundColor': '#fff', 'borderLeft': f'5px solid {verdict_color}', 'borderRadius': '6px', 'marginBottom': '20px', 'boxShadow': '0 1px 4px rgba(0,0,0,0.06)'}),
+    ]
+    if constant_notice is not None:
+        stats_children.append(constant_notice)
+    if remainder_warning is not None:
+        stats_children.append(remainder_warning)
 
+    stats_children.extend([
         html.H4("1. 관리 한계선 및 표준편차 추정 요약", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
         html.Table([
             html.Thead(html.Tr([
@@ -492,10 +529,11 @@ def run_spc_analysis(n_clicks, data_str, m_input, chart_mode, active_rules):
                 html.Th("위반 규칙 상세")
             ])),
             html.Tbody(violation_rows if violation_rows else [
-                html.Tr([html.Td("모든 점 정상 (위반 사항 없음)", colSpan=4, style={'textAlign': 'center', 'color': '#16a34a', 'fontWeight': 'bold'})])
+                html.Tr([html.Td(empty_violation_msg, colSpan=4, style={'textAlign': 'center', 'color': '#16a34a', 'fontWeight': 'bold'})])
             ])
         ], className="table table-bordered", style={'width': '100%'})
     ])
+    stats_div = html.Div(stats_children)
 
     # 2행 1열 관리도 그래프 생성
     fig = make_subplots(
@@ -551,32 +589,21 @@ def run_spc_analysis(n_clicks, data_str, m_input, chart_mode, active_rules):
     fig.update_xaxes(title_text="관측 / 부분군 순서 (Observation / Subgroup Index)", row=2, col=1)
     fig.update_yaxes(title_text=top_name, row=1, col=1)
     fig.update_yaxes(title_text=bot_name, row=2, col=1)
-    fig.update_layout(height=680, template="plotly_white", margin=dict(l=40, r=90, t=60, b=40), legend=dict(orientation='h', y=-0.12))
+    fig.update_layout(height=680, margin=dict(l=40, r=90, t=60, b=40), legend=dict(orientation='h', y=-0.12))
 
-    # 다운로드용 HTML 생성
+    # 폐쇄망 100% 오프라인 독립 실행형 HTML 보고서 생성 (외부 CDN 없음, include_plotlyjs=True)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     inner_html = component_to_html(stats_div)
-    fig_html = fig.to_html(full_html=False, include_plotlyjs='cdn')
-    report_html = f"""<!DOCTYPE html>
-<html lang="ko">
-<head>
-    <meta charset="UTF-8">
-    <title>SPC 관리도 분석 리포트</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
-    <style>
-        body {{ font-family: 'Malgun Gothic', sans-serif; background: #f8fafc; padding: 30px; color: #1e293b; }}
-        .box {{ max-width: 1100px; margin: 0 auto; background: #fff; padding: 30px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }}
-    </style>
-</head>
-<body>
-    <div class="box">
-        <p style="color:#64748b; font-size:13px;">생성 일시: {now_str}</p>
-        {inner_html}
-        <hr/>
-        {fig_html}
-    </div>
-</body>
-</html>"""
+    report_fig = apply_plotly_theme(go.Figure(fig), "light")
+    report_html = build_offline_html_report(
+        title=f"{chart_title} 분석 리포트",
+        stats_html=inner_html,
+        fig=report_fig,
+        extra_html=f'<p style="color:#64748b; font-size:13px;">생성 일시: {now_str}</p>',
+    )
+
+    # UI 표시용 차트에 현재 다크/라이트 테마 적용
+    apply_plotly_theme(fig, theme)
 
     dl_style = {'marginTop': '15px', 'marginBottom': '10px', 'padding': '8px 16px', 'backgroundColor': '#198754', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer', 'fontWeight': 'bold', 'display': 'inline-block'}
     return fig, stats_div, report_html, dl_style

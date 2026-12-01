@@ -1,6 +1,32 @@
-dash==2.14.2
-dash-bootstrap-components==1.5.0
-pandas==2.1.4
-numpy==1.26.2
-scipy==1.11.4
-plotly==5.18.0
+# ==============================================================================
+# Open Minitab × AutoML 통합 환경 필수 패키지 목록 (사내 폐쇄망 pip 설치 호환)
+# - 모든 라이브러리는 상업적 이용이 가능한 오픈소스 라이선스(Apache-2.0, BSD, MIT)입니다.
+# ==============================================================================
+dash>=2.14.2
+dash-bootstrap-components>=1.5.0
+pandas>=2.1.4
+numpy>=1.26.2
+scipy>=1.11.4
+plotly>=5.18.0
+openpyxl>=3.1.0
+requests>=2.31.0
+jinja2>=3.1.0
+
+# --- AutoML 실엔진 (scikit-learn + GBDT 3대장 + Parquet 고속 직렬화) ---
+scikit-learn>=1.5.0
+statsmodels>=0.14.0
+lightgbm>=4.3.0
+xgboost>=2.1.0
+catboost>=1.2.5
+pyarrow>=16.0.0
+
+# --- 사내 멀티유저 고성능 ASGI 서버 게이트웨이 ---
+fastapi>=0.110.0
+uvicorn>=0.29.0
+a2wsgi>=1.10.0
+
+# --- [선택] 통계 리포트 PNG 캡처용 (미설치 시에도 독립 HTML 보고서로 100% 작동) ---
+# html2image>=2.0.4
+
+# --- [선택] AutoGluon Tabular 풀 엔진 (설치 시 1순위 백엔드로 자동 활성화) ---
+# autogluon.tabular>=1.1.0

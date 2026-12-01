@@ -1,0 +1,23 @@
+,userId,movieId,rating,timestamp,title,genres
+0,329,1,5.0,867072004,Toy Story (1995),Adventure|Animation|Children|Comedy|Fantasy
+5,329,25,5.0,867072005,Leaving Las Vegas (1995),Drama|Romance
+18,329,802,5.0,867072073,Phenomenon (1996),Drama|Romance
+9,329,260,5.0,867072039,Star Wars: Episode IV - A New Hope (1977),Action|Adventure|Sci-Fi
+21,329,1356,5.0,867072073,Star Trek: First Contact (1996),Action|Adventure|Sci-Fi|Thriller
+3,329,6,5.0,867072039,Heat (1995),Action|Crime|Thriller
+4,329,7,4.0,867072073,Sabrina (1995),Comedy|Romance
+14,329,733,4.0,867072039,"Rock, The (1996)",Action|Adventure|Thriller
+20,329,1210,4.0,867072117,Star Wars: Episode VI - Return of the Jedi (1983),Action|Adventure|Sci-Fi
+16,329,780,4.0,867072004,Independence Day (a.k.a. ID4) (1996),Action|Adventure|Sci-Fi|Thriller
+15,329,736,4.0,867072004,Twister (1996),Action|Adventure|Romance|Thriller
+13,329,708,4.0,867072073,"Truth About Cats & Dogs, The (1996)",Comedy|Romance
+11,329,648,4.0,867072004,Mission: Impossible (1996),Action|Adventure|Mystery|Thriller
+12,329,653,3.0,867072073,Dragonheart (1996),Action|Adventure|Fantasy
+6,329,32,3.0,867072004,Twelve Monkeys (a.k.a. 12 Monkeys) (1995),Mystery|Sci-Fi|Thriller
+1,329,3,3.0,867072039,Grumpier Old Men (1995),Comedy|Romance
+10,329,494,3.0,867072039,Executive Decision (1996),Action|Adventure|Thriller
+8,329,104,3.0,867072073,Happy Gilmore (1996),Comedy
+17,329,786,3.0,867072039,Eraser (1996),Action|Drama|Thriller
+2,329,5,3.0,867072039,Father of the Bride Part II (1995),Comedy
+19,329,1073,3.0,867072039,Willy Wonka & the Chocolate Factory (1971),Children|Comedy|Fantasy|Musical
+7,329,95,3.0,867072005,Broken Arrow (1996),Action|Adventure|Thriller

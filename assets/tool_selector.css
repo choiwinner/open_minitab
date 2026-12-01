@@ -22,7 +22,7 @@
   font-size: 0.8rem; padding: 4px 12px; border-radius: 999px;
   background: var(--ts-primary-soft); color: var(--ts-primary); font-weight: 600;
 }
-.ts-pill.muted { background: #f1f5f9; color: var(--ts-muted); }
+.ts-pill.muted { background: var(--app-surface-sub, #f1f5f9); color: var(--ts-muted); }
 
 /* ---------- 기본 요소 (Bootstrap 없이도 동일하게 보이도록) ---------- */
 .ts-page, .ts-page * { box-sizing: border-box; }

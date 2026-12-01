@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0",
+  "commercial_license_policy": {
+    "strict_commercial_only": true,
+    "allowed_presets": [
+      "best_quality",
+      "high_quality",
+      "good_quality",
+      "medium_quality",
+      "optimize_for_deployment"
+    ],
+    "blocked_presets": [
+      "noncommercial",
+      "extreme",
+      "experimental_quality"
+    ],
+    "allowed_model_types": {
+      "GBM": {"name": "LightGBM (그래디언트 부스팅 트리)", "license": "MIT"},
+      "CAT": {"name": "CatBoost (범주형 특화 부스팅)", "license": "Apache-2.0"},
+      "XGB": {"name": "XGBoost (익스트림 그래디언트 부스팅)", "license": "Apache-2.0"},
+      "RF": {"name": "Random Forest (랜덤 포레스트)", "license": "BSD-3-Clause"},
+      "XT": {"name": "Extra Trees (엑스트라 트리)", "license": "BSD-3-Clause"},
+      "LR": {"name": "Linear / Logistic (선형·로지스틱 회귀)", "license": "BSD-3-Clause"},
+      "KNN": {"name": "K-Nearest Neighbors (최근접 이웃)", "license": "BSD-3-Clause"},
+      "NN_TORCH": {"name": "PyTorch Tabular NN (심층 신경망)", "license": "Apache-2.0 / BSD"},
+      "FASTAI": {"name": "FastAI Tabular NN (신경망)", "license": "Apache-2.0"}
+    },
+    "blocked_model_types": [
+      "TABPFN",
+      "TABPFNV2",
+      "TABICL",
+      "MITRA"
+    ]
+  },
+  "multi_user_resources": {
+    "max_concurrent_jobs": 1,
+    "cpu_fraction_per_job": 0.7,
+    "min_reserved_cpus_for_ui": 2,
+    "max_memory_ratio": 0.75,
+    "min_free_vram_gb_for_gpu": 1.5,
+    "job_timeout_max_sec": 7200
+  },
+  "adaptive_tiers": {
+    "tier1_small_max_rows": 5000,
+    "tier2_medium_max_rows": 50000,
+    "diagnostic_sample_max_rows": 12000,
+    "pdp_sample_max_rows": 2000
+  }
+}

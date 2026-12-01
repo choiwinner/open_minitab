@@ -1,0 +1,96 @@
+,userId,movieId,rating,timestamp,title,genres
+47,330,1094,5.0,948577200,"Crying Game, The (1992)",Drama|Romance|Thriller
+14,330,213,5.0,948577039,Burnt by the Sun (Utomlyonnye solntsem) (1994),Drama
+34,330,527,5.0,948577164,Schindler's List (1993),Drama|War
+45,330,1035,5.0,948574126,"Sound of Music, The (1965)",Musical|Romance
+48,330,1172,5.0,948575236,Cinema Paradiso (Nuovo cinema Paradiso) (1989),Drama
+53,330,1249,5.0,948576522,"Femme Nikita, La (Nikita) (1990)",Action|Crime|Romance|Thriller
+27,330,373,5.0,948576522,Red Rock West (1992),Thriller
+58,330,1428,5.0,948731410,Angel Baby (1995),Drama
+61,330,1575,5.0,948577442,Gabbeh (1996),Drama
+67,330,1683,5.0,948578017,"Wings of the Dove, The (1997)",Drama|Romance
+21,330,301,5.0,948574126,Picture Bride (Bijo photo) (1994),Drama|Romance
+19,330,293,5.0,948576522,Léon: The Professional (a.k.a. The Professional) (Léon) (1994),Action|Crime|Drama|Thriller
+17,330,246,5.0,948577543,Hoop Dreams (1994),Documentary
+18,330,265,5.0,948577232,Like Water for Chocolate (Como agua para chocolate) (1992),Drama|Fantasy|Romance
+7,330,80,5.0,948577126,"White Balloon, The (Badkonake sefid) (1995)",Children|Drama
+4,330,41,5.0,948577200,Richard III (1995),Drama|War
+80,330,2336,5.0,948577275,Elizabeth (1998),Drama
+74,330,1914,4.0,948577701,Smoke Signals (1998),Comedy|Drama
+91,330,3246,4.0,948577543,Malcolm X (1992),Drama
+42,330,994,4.0,948577507,Big Night (1996),Comedy|Drama
+90,330,3100,4.0,948577933,"River Runs Through It, A (1992)",Drama
+88,330,3067,4.0,948575236,Women on the Verge of a Nervous Breakdown (Mujeres al borde de un ataque de nervios) (1988),Comedy|Drama
+55,330,1285,4.0,948575236,Heathers (1989),Comedy
+56,330,1401,4.0,948577847,Ghosts of Mississippi (1996),Drama
+86,330,2690,4.0,948731262,"Ideal Husband, An (1999)",Comedy|Romance
+85,330,2622,4.0,948575129,William Shakespeare's A Midsummer Night's Dream (1999),Comedy|Fantasy
+73,330,1913,4.0,948574412,Picnic at Hanging Rock (1975),Drama|Mystery
+62,330,1580,4.0,948575845,Men in Black (a.k.a. MIB) (1997),Action|Comedy|Sci-Fi
+82,330,2467,4.0,948574412,"Name of the Rose, The (Name der Rose, Der) (1986)",Crime|Drama|Mystery|Thriller
+68,330,1694,4.0,948577728,"Apostle, The (1997)",Drama
+69,330,1704,4.0,948577603,Good Will Hunting (1997),Drama|Romance
+77,330,2028,4.0,948575752,Saving Private Ryan (1998),Action|Drama|War
+37,330,595,4.0,948576914,Beauty and the Beast (1991),Animation|Children|Fantasy|Musical|Romance|IMAX
+75,330,1950,4.0,948574412,In the Heat of the Night (1967),Drama|Mystery
+71,330,1892,4.0,948731380,"Perfect Murder, A (1998)",Thriller
+40,330,899,4.0,948576871,Singin' in the Rain (1952),Comedy|Musical|Romance
+94,330,3260,4.0,948577232,Howards End (1992),Drama
+24,330,342,4.0,948575236,Muriel's Wedding (1994),Comedy
+31,330,483,4.0,948577275,King of the Hill (1993),Drama
+26,330,350,4.0,948574412,"Client, The (1994)",Drama|Mystery|Thriller
+22,330,318,4.0,948577379,"Shawshank Redemption, The (1994)",Crime|Drama
+28,330,389,4.0,948577776,"Colonel Chabert, Le (1994)",Drama|Romance|War
+29,330,457,4.0,948575949,"Fugitive, The (1993)",Thriller
+3,330,32,4.0,948578017,Twelve Monkeys (a.k.a. 12 Monkeys) (1995),Mystery|Sci-Fi|Thriller
+16,330,232,4.0,948577631,Eat Drink Man Woman (Yin shi nan nu) (1994),Comedy|Drama|Romance
+13,330,207,4.0,948576143,"Walk in the Clouds, A (1995)",Drama|Romance
+5,330,50,4.0,948731488,"Usual Suspects, The (1995)",Crime|Mystery|Thriller
+32,330,497,4.0,948575236,Much Ado About Nothing (1993),Comedy|Romance
+6,330,58,4.0,948577603,"Postman, The (Postino, Il) (1994)",Comedy|Drama|Romance
+8,330,110,4.0,948575949,Braveheart (1995),Action|Drama|War
+83,330,2565,3.0,948576871,"King and I, The (1956)",Drama|Musical|Romance
+64,330,1610,3.0,948576763,"Hunt for Red October, The (1990)",Action|Adventure|Thriller
+38,330,628,3.0,948576522,Primal Fear (1996),Crime|Drama|Mystery|Thriller
+23,330,337,3.0,948577507,What's Eating Gilbert Grape (1993),Drama
+84,330,2570,3.0,948731457,"Walk on the Moon, A (1999)",Drama|Romance
+79,330,2278,3.0,948575752,Ronin (1998),Action|Crime|Thriller
+78,330,2102,3.0,948576871,Steamboat Willie (1928),Animation|Children|Comedy|Musical
+89,330,3095,3.0,948574126,"Grapes of Wrath, The (1940)",Drama
+81,330,2353,3.0,948576417,Enemy of the State (1998),Action|Thriller
+72,330,1904,3.0,948575027,Henry Fool (1997),Comedy|Drama
+63,330,1608,3.0,948576763,Air Force One (1997),Action|Thriller
+11,330,164,3.0,948576623,Devil in a Blue Dress (1995),Crime|Film-Noir|Mystery|Thriller
+20,330,300,3.0,948578017,Quiz Show (1994),Drama
+0,330,16,3.0,948574059,Casino (1995),Crime|Drama
+25,330,349,3.0,948576522,Clear and Present Danger (1994),Action|Crime|Drama|Thriller
+50,330,1179,3.0,948577543,"Grifters, The (1990)",Crime|Drama|Film-Noir
+35,330,589,3.0,948576522,Terminator 2: Judgment Day (1991),Action|Sci-Fi
+33,330,508,3.0,948577847,Philadelphia (1993),Drama
+92,330,3256,3.0,948576674,Patriot Games (1992),Action|Crime|Drama|Thriller
+44,330,1032,3.0,948576914,Alice in Wonderland (1951),Adventure|Animation|Children|Fantasy|Musical
+46,330,1081,3.0,948575358,Victor/Victoria (1982),Comedy|Musical|Romance
+1,330,22,3.0,948576623,Copycat (1995),Crime|Drama|Horror|Mystery|Thriller
+87,330,2916,3.0,948576522,Total Recall (1990),Action|Adventure|Sci-Fi|Thriller
+51,330,1188,3.0,948577442,Strictly Ballroom (1992),Comedy|Romance
+30,330,480,3.0,948575888,Jurassic Park (1993),Action|Adventure|Sci-Fi|Thriller
+54,330,1252,3.0,948574467,Chinatown (1974),Crime|Film-Noir|Mystery|Thriller
+2,330,25,3.0,948577275,Leaving Las Vegas (1995),Drama|Romance
+59,330,1459,3.0,948574412,Absolute Power (1997),Mystery|Thriller
+60,330,1466,3.0,948577408,Donnie Brasco (1997),Crime|Drama
+15,330,231,2.0,948731347,Dumb & Dumber (Dumb and Dumber) (1994),Adventure|Comedy
+12,330,165,2.0,948576723,Die Hard: With a Vengeance (1995),Action|Crime|Thriller
+65,330,1617,2.0,948574520,L.A. Confidential (1997),Crime|Film-Noir|Mystery|Thriller
+49,330,1176,2.0,948577701,"Double Life of Veronique, The (Double Vie de Véronique, La) (1991)",Drama|Fantasy|Romance
+52,330,1198,2.0,948574126,Raiders of the Lost Ark (Indiana Jones and the Raiders of the Lost Ark) (1981),Action|Adventure
+10,330,150,2.0,948577776,Apollo 13 (1995),Adventure|Drama|IMAX
+93,330,3258,2.0,948575129,Death Becomes Her (1992),Comedy|Fantasy
+39,330,707,2.0,948576723,Mulholland Falls (1996),Crime|Drama|Thriller
+76,330,1966,2.0,948577898,Metropolitan (1990),Comedy
+36,330,593,1.0,948577340,"Silence of the Lambs, The (1991)",Crime|Horror|Thriller
+9,330,132,1.0,948576723,Jade (1995),Thriller
+70,330,1777,1.0,948731214,"Wedding Singer, The (1998)",Comedy|Romance
+57,330,1407,1.0,948576674,Scream (1996),Comedy|Horror|Mystery|Thriller
+43,330,1028,1.0,948576871,Mary Poppins (1964),Children|Comedy|Fantasy|Musical
+41,330,924,1.0,948574466,2001: A Space Odyssey (1968),Adventure|Drama|Sci-Fi
+66,330,1639,1.0,948577897,Chasing Amy (1997),Comedy|Drama|Romance

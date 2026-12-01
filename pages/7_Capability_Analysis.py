@@ -1,51 +1,50 @@
 import dash
 from dash import dcc, html, register_page
-from dash.dependencies import Input, Output, State, ALL
-import dash_bootstrap_components as dbc
+from dash.dependencies import Input, Output, State
 import plotly.graph_objects as go
-from plotly.subplots import make_subplots
 import numpy as np
 from scipy import stats
-import pandas as pd
-import os
-import tempfile
-import re
-import math
-from html2image import Html2Image
+from scipy.special import gammaln
+
+from omt_ui.common import (
+    component_to_html,
+    apply_plotly_theme,
+    build_offline_html_report,
+    render_html_to_png_bytes,
+    parse_numeric_text,
+)
 
 register_page(__name__, name="공정능력 분석 (Cpk)", title="공정능력 분석 (Cpk)")
 
-# --- 헬퍼 함수: 편향 수정 상수 c4(n) 계산 ---
+
+def _make_message_fig(title="", text="", theme="light", height=160):
+    """안내 또는 오류 메시지용 빈 Plotly Figure를 생성하고 현재 테마를 적용합니다."""
+    fig = go.Figure()
+    annotations = []
+    if text:
+        annotations.append({
+            'text': text,
+            'xref': 'paper',
+            'yref': 'paper',
+            'showarrow': False,
+            'font': {'size': 14}
+        })
+    fig.update_layout(
+        title=title,
+        height=height,
+        xaxis={'visible': False},
+        yaxis={'visible': False},
+        annotations=annotations,
+    )
+    return apply_plotly_theme(fig, theme)
+
+
+# --- 헬퍼 함수: 편향 수정 상수 c4(n) 계산 (gammaln 기반으로 n>=344 오버플로우 방지) ---
 def get_c4(n):
-    if n <= 1: return 1.0
-    try:
-        val = math.sqrt(2.0 / (n - 1)) * (math.gamma(n / 2.0) / math.gamma((n - 1) / 2.0))
-        return val
-    except:
-        # 감마 함수 계산 중 오버플로우 발생 시 Stirling 근사
-        return 1.0 - 1.0 / (4.0 * n)
-
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
-
-def component_to_html(d):
-    if d is None: return ""
-    if isinstance(d, (str, int, float)): return str(d)
-    if isinstance(d, list): return "".join([component_to_html(c) for c in d])
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+    if n <= 1:
+        return 1.0
+    log_c4 = 0.5 * np.log(2.0 / (n - 1.0)) + gammaln(n / 2.0) - gammaln((n - 1.0) / 2.0)
+    return float(np.exp(log_c4))
 
 # --- 앱 레이아웃 ---
 layout = html.Div(
@@ -77,7 +76,7 @@ layout = html.Div(
             html.Div([
                 html.Label("부분군 크기 (Subgroup Size):", style={'fontWeight': 'bold'}),
                 html.P("기본값 1은 개별 측정치 기준입니다. (2 이상 시 부분군간/내 변동 연산)", style={'fontSize': '12px', 'color': '#666', 'margin': '2px 0'}),
-                dcc.Input(id='capa-subgroup-size', type='number', value=1, min=1, style={'width': '100%', 'padding': '8px', 'borderRadius': '5px', 'border': '1px solid #ccc'})
+                dcc.Input(id='capa-subgroup-size', type='number', value=1, min=1, step=1, style={'width': '100%', 'padding': '8px', 'borderRadius': '5px', 'border': '1px solid #ccc'})
             ], style={'width': '22%', 'display': 'inline-block', 'verticalAlign': 'top', 'marginRight': '4%'}),
 
             # 규격 하한 (LSL)
@@ -302,7 +301,8 @@ layout = html.Div(
      Output('capa-results-output', 'children'),
      Output('capa-stats-download-store', 'data'),
      Output('capa-stats-download-btn', 'style')],
-    [Input('capa-run-button', 'n_clicks')],
+    [Input('capa-run-button', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('capa-data-input', 'value'),
      State('capa-subgroup-size', 'value'),
      State('capa-lsl-value', 'value'),
@@ -319,111 +319,191 @@ layout = html.Div(
      State('capa-bin-count', 'value'),
      State('capa-y-mode', 'value')]
 )
-def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mode, th_vg, th_g, th_f, th_p, bin_mode, bin_min, bin_max, bin_count, y_mode):
-    if n_clicks == 0 or not data_str:
-        fig = go.Figure()
-        fig.update_layout(
-            title="데이터를 입력하고 '공정 능력 분석 실행' 버튼을 클릭하세요.",
-            height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
-            xaxis={'visible': False},
-            yaxis={'visible': False}
-        )
+def run_capability_analysis(n_clicks, theme, data_str, d_size, lsl, usl, target, th_mode, th_vg, th_g, th_f, th_p, bin_mode, bin_min, bin_max, bin_count, y_mode):
+    if not n_clicks or not data_str:
+        fig = _make_message_fig("데이터를 입력하고 '공정 능력 분석 실행' 버튼을 클릭하세요.", theme=theme, height=160)
         return fig, "분석 대기 중...", None, {'display': 'none'}
 
-    # 1. 파라미터 기본 검사
-    if lsl is None or usl is None:
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 규격 하한(LSL)과 상한(USL)을 모두 지정해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
-    if lsl >= usl:
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 규격 하한은 규격 상한보다 작아야 합니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
-    if d_size is None or d_size < 1:
+    # 1. 파라미터 기본 검사 (단측 규격 허용: LSL 또는 USL 중 최소 1개만 있으면 분석 가능)
+    has_lsl = lsl is not None and str(lsl).strip() != ''
+    has_usl = usl is not None and str(usl).strip() != ''
+    if not has_lsl and not has_usl:
+        err_msg = "오류: 규격 하한(LSL) 또는 규격 상한(USL) 중 최소 하나 이상을 지정해 주세요."
+        return _make_message_fig("입력 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+    try:
+        lsl_val = float(lsl) if has_lsl else None
+        usl_val = float(usl) if has_usl else None
+    except (ValueError, TypeError):
+        err_msg = "오류: 규격 하한(LSL)/상한(USL) 값이 올바른 숫자가 아닙니다."
+        return _make_message_fig("입력 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+    if lsl_val is not None and usl_val is not None and lsl_val >= usl_val:
+        err_msg = "오류: 규격 하한(LSL)은 규격 상한(USL)보다 작아야 합니다."
+        return _make_message_fig("입력 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+    # 부분군 크기 정수 캐스팅 (소수 입력 시 TypeError 방지)
+    try:
+        d_size = 1 if d_size is None else int(float(d_size))
+    except (ValueError, TypeError):
+        d_size = 1
+    if d_size < 1:
         d_size = 1
 
-    # 2. 데이터 파싱
+    # 1.5. 판정 기준값 검증 (사용자 정의 기준 시 vg > g > f > p 순서 검증)
+    if th_mode == 'default' or th_vg is None or th_g is None or th_f is None or th_p is None:
+        vg, g, f, p = 2.00, 1.67, 1.33, 1.00
+    else:
+        try:
+            vg, g, f, p = float(th_vg), float(th_g), float(th_f), float(th_p)
+        except (ValueError, TypeError):
+            err_msg = "오류: 사용자 정의 판정 기준 임계값이 올바른 숫자가 아닙니다."
+            return _make_message_fig("임계값 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        if not (vg > g > f > p):
+            err_msg = f"오류: 사용자 정의 판정 기준은 '매우 우수({vg}) > 우수({g}) > 양호({f}) > 개선 필요({p})' 순으로 엄격히 감소해야 합니다."
+            return _make_message_fig("임계값 설정 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+    # 2. 데이터 파싱 (엑셀 헤더 자동 스킵 · 천단위 쉼표 지원)
     try:
-        data = np.array([float(line.strip()) for line in data_str.strip().split('\n') if line.strip()])
-    except:
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div("오류: 숫자 데이터만 한 줄에 하나씩 올바르게 입력해 주세요.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        data = parse_numeric_text(data_str)
+    except ValueError as e:
+        err_msg = f"오류: 숫자 데이터만 올바르게 입력해 주세요. ({e})"
+        return _make_message_fig("입력 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     n = len(data)
     if n < 2:
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(f"오류: 공정 능력 분석을 위해서는 최소 2개 이상의 관측 데이터가 필요합니다. (현재 {n}개)", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        err_msg = f"오류: 공정 능력 분석을 위해서는 최소 2개 이상의 관측 데이터가 필요합니다. (현재 {n}개)"
+        return _make_message_fig("데이터 부족", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+    # 사용자 지정 히스토그램 계급 범위 검증
+    if bin_mode == 'custom':
+        bin_min_val = float(bin_min) if bin_min is not None else float(np.min(data))
+        bin_max_val = float(bin_max) if bin_max is not None else float(np.max(data))
+        if bin_min_val >= bin_max_val:
+            err_msg = f"오류: 사용자 지정 히스토그램의 계급 최소값(Min={bin_min_val})은 최대값(Max={bin_max_val})보다 작아야 합니다."
+            return _make_message_fig("계급 구간 오류", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        bin_count_val = int(bin_count) if bin_count is not None and int(bin_count) >= 2 else 25
+        bin_edges = np.linspace(bin_min_val, bin_max_val, bin_count_val + 1)
+    else:
+        _, bin_edges = np.histogram(data, bins='auto')
 
     # 3. 통계 연산
-    mean = np.mean(data)
-    sd_overall = np.std(data, ddof=1) # 장기 표준편차
+    mean = float(np.mean(data))
+    sd_overall = float(np.std(data, ddof=1))  # 장기 표준편차
 
-    # 단기(Within) 표준편차 계산
+    # 단기(Within) 표준편차 계산 및 말단 잔여 데이터 안내
+    remainder_warning = None
     if d_size == 1:
         # 개별 관측치 기준: 이동 범위(Moving Range) 평균 추정량 적용
         moving_ranges = np.abs(np.diff(data))
-        mr_bar = np.mean(moving_ranges)
-        d2_2 = 1.128379167 # d2(2) 상수
+        mr_bar = float(np.mean(moving_ranges))
+        d2_2 = 1.128379167  # d2(2) 상수
         sd_within = mr_bar / d2_2
     else:
         # 부분군 기준: 합동 표준편차(Pooled SD) 및 c4 보정치 적용
         k = n // d_size
         if k < 1:
-            return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(f"오류: 전체 데이터 개수({n})가 부분군 크기({d_size})보다 작습니다.", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
-        
+            err_msg = f"오류: 전체 데이터 개수({n})가 부분군 크기({d_size})보다 작습니다."
+            return _make_message_fig("데이터 부족", err_msg, theme=theme, height=140), html.Div(err_msg, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+        if n % d_size != 0:
+            rem = n % d_size
+            used_n = k * d_size
+            remainder_warning = html.Div(
+                f"⚠️ 부분군 분할 안내: 전체 데이터 {n}개 중 부분군 크기({d_size})로 나누어떨어지지 않는 말단 데이터 {rem}개는 단기 표준편차(Within SD, 부분군 {k}개 = {used_n}개 데이터) 산출에서 제외되었습니다.",
+                style={'padding': '10px 14px', 'backgroundColor': '#fff7ed', 'borderLeft': '4px solid #ea580c', 'borderRadius': '6px', 'color': '#9a3412', 'marginBottom': '16px', 'fontSize': '14px'}
+            )
+
         variances = []
         for j in range(k):
-            sub_data = data[j*d_size : (j+1)*d_size]
-            v = np.var(sub_data, ddof=1)
+            sub_data = data[j * d_size:(j + 1) * d_size]
+            v = float(np.var(sub_data, ddof=1))
             variances.append(v)
-        
-        pooled_var = np.mean(variances)
+
+        pooled_var = float(np.mean(variances))
         pooled_sd = np.sqrt(pooled_var)
         # Minitab 합동 표준편차(Pooled SD) 편향 보정: 전체 군내 자유도 df_within = k * (d_size - 1) 기준 c4(df_within + 1) 적용
         df_within_capa = k * (d_size - 1)
         c4_val = get_c4(df_within_capa + 1)
         sd_within = pooled_sd / c4_val
 
-    # 4. 공정 능력 지수 연산 (단기: Within / 장기: Overall)
-    # Cp, Cpk (Within)
-    cp = (usl - lsl) / (6.0 * sd_within) if sd_within > 0 else np.nan
-    cpl = (mean - lsl) / (3.0 * sd_within) if sd_within > 0 else np.nan
-    cpu = (usl - mean) / (3.0 * sd_within) if sd_within > 0 else np.nan
-    cpk = min(cpl, cpu) if not np.isnan(cpl) and not np.isnan(cpu) else np.nan
+    # 3.5. Shapiro-Wilk 정규성 검정 (정규 공정능력 가정 점검)
+    shapiro_stat, shapiro_p = None, None
+    if n >= 3 and sd_overall > 1e-12:
+        shapiro_stat, shapiro_p = stats.shapiro(data)
+        shapiro_stat, shapiro_p = float(shapiro_stat), float(shapiro_p)
+        if shapiro_p >= 0.05:
+            normality_div = html.Div(
+                f"✅ 정규성 검정 (Shapiro-Wilk): W = {shapiro_stat:.4f}, P-Value = {shapiro_p:.4f} (≥ 0.05) — 데이터가 정규분포 가정을 만족합니다.",
+                style={'padding': '10px 14px', 'backgroundColor': '#ecfdf5', 'borderLeft': '4px solid #16a34a', 'borderRadius': '6px', 'color': '#166534', 'marginBottom': '16px', 'fontSize': '14px'}
+            )
+        else:
+            normality_div = html.Div(
+                f"⚠️ 비정규 주의 (Shapiro-Wilk): W = {shapiro_stat:.4f}, P-Value = {shapiro_p:.4f} (< 0.05) — 데이터가 정규분포를 따르지 않을 가능성이 높습니다. 정규 가정 기반 Cp/Cpk 및 예측 PPM 해석에 주의하고 데이터 변환(Box-Cox 등) 또는 비정규 공정능력 분석을 검토하세요.",
+                style={'padding': '10px 14px', 'backgroundColor': '#fffbeb', 'borderLeft': '4px solid #d97706', 'borderRadius': '6px', 'color': '#92400e', 'marginBottom': '16px', 'fontSize': '14px', 'fontWeight': 'bold'}
+            )
+    elif sd_overall <= 1e-12:
+        normality_div = html.Div(
+            "ℹ️ 정규성 검정 생략: 모든 측정값이 동일하여(표준편차 ≈ 0) Shapiro-Wilk 검정을 수행할 수 없습니다.",
+            style={'padding': '10px 14px', 'backgroundColor': '#f1f5f9', 'borderLeft': '4px solid #64748b', 'borderRadius': '6px', 'color': '#334155', 'marginBottom': '16px', 'fontSize': '14px'}
+        )
+    else:
+        normality_div = html.Div(
+            "ℹ️ 정규성 검정 생략: 표본 수가 3 미만(N < 3)이어서 Shapiro-Wilk 검정을 수행할 수 없습니다.",
+            style={'padding': '10px 14px', 'backgroundColor': '#f1f5f9', 'borderLeft': '4px solid #64748b', 'borderRadius': '6px', 'color': '#334155', 'marginBottom': '16px', 'fontSize': '14px'}
+        )
 
-    # Pp, Ppk (Overall)
-    pp = (usl - lsl) / (6.0 * sd_overall) if sd_overall > 0 else np.nan
-    ppl = (mean - lsl) / (3.0 * sd_overall) if sd_overall > 0 else np.nan
-    ppu = (usl - mean) / (3.0 * sd_overall) if sd_overall > 0 else np.nan
-    ppk = min(ppl, ppu) if not np.isnan(ppl) and not np.isnan(ppu) else np.nan
+    # 4. 공정 능력 지수 연산 (단기: Within / 장기: Overall, 양측 및 단측 규격 모두 지원)
+    cp = (usl_val - lsl_val) / (6.0 * sd_within) if (lsl_val is not None and usl_val is not None and sd_within > 0) else np.nan
+    cpl = (mean - lsl_val) / (3.0 * sd_within) if (lsl_val is not None and sd_within > 0) else np.nan
+    cpu = (usl_val - mean) / (3.0 * sd_within) if (usl_val is not None and sd_within > 0) else np.nan
+    if not np.isnan(cpl) and not np.isnan(cpu):
+        cpk = min(cpl, cpu)
+    elif not np.isnan(cpl):
+        cpk = cpl
+    elif not np.isnan(cpu):
+        cpk = cpu
+    else:
+        cpk = np.nan
 
-    # Cpm (Target이 정의된 경우)
+    pp = (usl_val - lsl_val) / (6.0 * sd_overall) if (lsl_val is not None and usl_val is not None and sd_overall > 0) else np.nan
+    ppl = (mean - lsl_val) / (3.0 * sd_overall) if (lsl_val is not None and sd_overall > 0) else np.nan
+    ppu = (usl_val - mean) / (3.0 * sd_overall) if (usl_val is not None and sd_overall > 0) else np.nan
+    if not np.isnan(ppl) and not np.isnan(ppu):
+        ppk = min(ppl, ppu)
+    elif not np.isnan(ppl):
+        ppk = ppl
+    elif not np.isnan(ppu):
+        ppk = ppu
+    else:
+        ppk = np.nan
+
+    # Cpm (Target 및 양측 규격이 모두 정의된 경우)
     cpm = np.nan
-    if target is not None:
-        cpm_denominator = 6.0 * np.sqrt(sd_overall**2 + (mean - target)**2)
+    if target is not None and lsl_val is not None and usl_val is not None:
+        cpm_denominator = 6.0 * np.sqrt(sd_overall**2 + (mean - float(target))**2)
         if cpm_denominator > 0:
-            cpm = (usl - lsl) / cpm_denominator
+            cpm = (usl_val - lsl_val) / cpm_denominator
 
     # 5. 불량률 예측 및 관측 성능 연산 (PPM 단위)
-    # Within 불량률 예측
-    ppm_lsl_within = stats.norm.cdf((lsl - mean) / sd_within) * 1e6 if sd_within > 0 else np.nan
-    ppm_usl_within = (1.0 - stats.norm.cdf((usl - mean) / sd_within)) * 1e6 if sd_within > 0 else np.nan
-    ppm_total_within = ppm_lsl_within + ppm_usl_within
+    ppm_lsl_within = stats.norm.cdf((lsl_val - mean) / sd_within) * 1e6 if (lsl_val is not None and sd_within > 0) else np.nan
+    ppm_usl_within = (1.0 - stats.norm.cdf((usl_val - mean) / sd_within)) * 1e6 if (usl_val is not None and sd_within > 0) else np.nan
+    if sd_within > 0:
+        ppm_total_within = (ppm_lsl_within if lsl_val is not None else 0.0) + (ppm_usl_within if usl_val is not None else 0.0)
+    else:
+        ppm_total_within = np.nan
 
-    # Overall 불량률 예측
-    ppm_lsl_overall = stats.norm.cdf((lsl - mean) / sd_overall) * 1e6 if sd_overall > 0 else np.nan
-    ppm_usl_overall = (1.0 - stats.norm.cdf((usl - mean) / sd_overall)) * 1e6 if sd_overall > 0 else np.nan
-    ppm_total_overall = ppm_lsl_overall + ppm_usl_overall
+    ppm_lsl_overall = stats.norm.cdf((lsl_val - mean) / sd_overall) * 1e6 if (lsl_val is not None and sd_overall > 0) else np.nan
+    ppm_usl_overall = (1.0 - stats.norm.cdf((usl_val - mean) / sd_overall)) * 1e6 if (usl_val is not None and sd_overall > 0) else np.nan
+    if sd_overall > 0:
+        ppm_total_overall = (ppm_lsl_overall if lsl_val is not None else 0.0) + (ppm_usl_overall if usl_val is not None else 0.0)
+    else:
+        ppm_total_overall = np.nan
 
     # 관측 실제 성능 (Observed Performance)
-    obs_lsl_count = np.sum(data < lsl)
-    obs_usl_count = np.sum(data > usl)
-    ppm_lsl_obs = (obs_lsl_count / n) * 1e6
-    ppm_usl_obs = (obs_usl_count / n) * 1e6
-    ppm_total_obs = ppm_lsl_obs + ppm_usl_obs
-
-    # 2.5. 판정 기준값 확정
-    if th_mode == 'default' or th_vg is None or th_g is None or th_f is None or th_p is None:
-        vg, g, f, p = 2.00, 1.67, 1.33, 1.00
-    else:
-        vg, g, f, p = float(th_vg), float(th_g), float(th_f), float(th_p)
+    ppm_lsl_obs = (float(np.sum(data < lsl_val)) / n) * 1e6 if lsl_val is not None else np.nan
+    ppm_usl_obs = (float(np.sum(data > usl_val)) / n) * 1e6 if usl_val is not None else np.nan
+    ppm_total_obs = (ppm_lsl_obs if lsl_val is not None else 0.0) + (ppm_usl_obs if usl_val is not None else 0.0)
 
     # 6. 결과 텍스트 해석 구성
     def get_eval_grade(val):
@@ -472,25 +552,33 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
     ], style={'padding': '20px', 'backgroundColor': '#fff', 'border': f'3px solid {border_color}', 'borderRadius': '8px', 'marginTop': '20px'})
 
     # 7. UI 표시용 결과 리포트 HTML 작성 (Minitab 스타일 구조화)
-    stats_div = html.Div([
-        html.H3("정규 공정 능력 분석 결과 보고서", style={'textAlign': 'center', 'color': '#0056b3', 'marginBottom': '25px'}),
-        
+    spec_type_label = "양측 규격 (LSL & USL)" if (lsl_val is not None and usl_val is not None) else ("단측 규격 (LSL만 지정)" if lsl_val is not None else "단측 규격 (USL만 지정)")
+    stats_children = [
+        html.H3("정규 공정 능력 분석 결과 보고서", style={'textAlign': 'center', 'color': '#0056b3', 'marginBottom': '20px'}),
+        normality_div,
+    ]
+    if remainder_warning is not None:
+        stats_children.append(remainder_warning)
+
+    stats_children.extend([
         # 1행: 요약 정보 및 규격
         html.Div([
             html.Div([
                 html.H5("설정 사양 및 규격", style={'borderBottom': '1px solid #ccc', 'paddingBottom': '3px'}),
-                html.P(f"규격 하한 (LSL): {lsl:.4f}"),
-                html.P(f"규격 상한 (USL): {usl:.4f}"),
-                html.P(f"목표값 (Target): {f'{target:.4f}' if target is not None else '지정 안 됨'}"),
+                html.P(f"규격 유형: {spec_type_label}"),
+                html.P(f"규격 하한 (LSL): {f'{lsl_val:.4f}' if lsl_val is not None else '지정 안 됨'}"),
+                html.P(f"규격 상한 (USL): {f'{usl_val:.4f}' if usl_val is not None else '지정 안 됨'}"),
+                html.P(f"목표값 (Target): {f'{float(target):.4f}' if target is not None else '지정 안 됨'}"),
                 html.P(f"부분군 크기: {d_size}")
             ], style={'flex': '1', 'marginRight': '20px'}),
-            
+
             html.Div([
                 html.H5("공정 기본 기술통계량", style={'borderBottom': '1px solid #ccc', 'paddingBottom': '3px'}),
                 html.P(f"전체 관측수 (N): {n}"),
                 html.P(f"공정 평균 (Mean): {mean:.4f}"),
                 html.P(f"장기 표준편차 (Overall SD): {sd_overall:.5f}"),
-                html.P(f"단기 표준편차 (Within SD): {sd_within:.5f}")
+                html.P(f"단기 표준편차 (Within SD): {sd_within:.5f}"),
+                html.P(f"Shapiro-Wilk P-Value: {f'{shapiro_p:.4f}' if shapiro_p is not None else 'N/A'}")
             ], style={'flex': '1'})
         ], style={'display': 'flex', 'marginBottom': '25px'}),
 
@@ -543,13 +631,13 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
             html.Tbody([
                 html.Tr([
                     html.Td("규격 하한선 미달 (LSL 미달)"),
-                    html.Td(f"{ppm_lsl_obs:,.2f}", style={'textAlign': 'center'}),
+                    html.Td(f"{ppm_lsl_obs:,.2f}" if not np.isnan(ppm_lsl_obs) else "N/A", style={'textAlign': 'center'}),
                     html.Td(f"{ppm_lsl_within:,.2f}" if not np.isnan(ppm_lsl_within) else "N/A", style={'textAlign': 'center'}),
                     html.Td(f"{ppm_lsl_overall:,.2f}" if not np.isnan(ppm_lsl_overall) else "N/A", style={'textAlign': 'center'})
                 ]),
                 html.Tr([
                     html.Td("규격 상한선 초과 (USL 초과)"),
-                    html.Td(f"{ppm_usl_obs:,.2f}", style={'textAlign': 'center'}),
+                    html.Td(f"{ppm_usl_obs:,.2f}" if not np.isnan(ppm_usl_obs) else "N/A", style={'textAlign': 'center'}),
                     html.Td(f"{ppm_usl_within:,.2f}" if not np.isnan(ppm_usl_within) else "N/A", style={'textAlign': 'center'}),
                     html.Td(f"{ppm_usl_overall:,.2f}" if not np.isnan(ppm_usl_overall) else "N/A", style={'textAlign': 'center'})
                 ]),
@@ -595,24 +683,21 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
 
         interpretation_div
     ])
+    stats_div = html.Div(stats_children)
 
     # 8. Plotly 차트 구성
-    # 계급 구간 결정 우선 수행
-    if bin_mode == 'custom':
-        bin_min_val = float(bin_min) if bin_min is not None else np.min(data)
-        bin_max_val = float(bin_max) if bin_max is not None else np.max(data)
-        bin_count_val = int(bin_count) if bin_count is not None and int(bin_count) >= 2 else 25
-        bin_edges = np.linspace(bin_min_val, bin_max_val, bin_count_val + 1)
-    else:
-        # auto 모드
-        _, bin_edges = np.histogram(data, bins='auto')
-        
     bin_width = bin_edges[1] - bin_edges[0]
     bin_centers = bin_edges[:-1] + bin_width / 2
 
-    # 데이터 분포에 따른 X축 영역 계산 (계급 구간 범위도 함께 고려하여 여유 확보)
-    x_min = min(lsl, np.min(data), bin_edges[0])
-    x_max = max(usl, np.max(data), bin_edges[-1])
+    # 데이터 분포 및 규격에 따른 X축 영역 계산 (단측 규격 대응)
+    x_min_candidates = [float(np.min(data)), float(bin_edges[0])]
+    x_max_candidates = [float(np.max(data)), float(bin_edges[-1])]
+    if lsl_val is not None:
+        x_min_candidates.append(lsl_val)
+    if usl_val is not None:
+        x_max_candidates.append(usl_val)
+    x_min = min(x_min_candidates)
+    x_max = max(x_max_candidates)
     span = x_max - x_min
     margin = span * 0.15 if span > 0 else 1.0
     x_range = [x_min - margin, x_max + margin]
@@ -621,7 +706,6 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
     # 각 계급의 실제 빈도수 계산
     counts, _ = np.histogram(data, bins=bin_edges)
 
-    # Subplots 또는 단일 플롯 위에 히스토그램 및 정규곡선 중첩
     fig = go.Figure()
 
     # 단기 (Within) 및 장기 (Overall) 분포 계산
@@ -634,8 +718,10 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
         y_within = y_within * scale_factor
         y_overall = y_overall * scale_factor
 
+    is_dark = str(theme or 'light').lower() == 'dark'
+    bar_text_color = '#e2e8f0' if is_dark else '#555555'
+
     if y_mode == 'count':
-        # go.Bar 추가 (빈도수)
         fig.add_trace(go.Bar(
             x=bin_centers,
             y=counts,
@@ -645,15 +731,13 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
             opacity=0.85,
             text=[str(c) if c > 0 else "" for c in counts],
             textposition='outside',
-            textfont=dict(size=9, color='#555555'),
+            textfont=dict(size=9, color=bar_text_color),
             customdata=np.vstack((bin_edges[:-1], bin_edges[1:], counts)).T,
             hovertemplate="계급 구간: [%{customdata[0]:.4f}, %{customdata[1]:.4f})<br>빈도수: %{customdata[2]:d}<extra></extra>"
         ))
     else:
-        # 확률 밀도 계산
         density, _ = np.histogram(data, bins=bin_edges, density=True)
-        
-        # go.Bar 추가 (확률 밀도)
+
         fig.add_trace(go.Bar(
             x=bin_centers,
             y=density,
@@ -663,11 +747,11 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
             opacity=0.85,
             text=[f"{d:.2f}" if d > 0 else "" for d in density],
             textposition='outside',
-            textfont=dict(size=9, color='#555555'),
+            textfont=dict(size=9, color=bar_text_color),
             customdata=np.vstack((bin_edges[:-1], bin_edges[1:], counts)).T,
             hovertemplate="계급 구간: [%{customdata[0]:.4f}, %{customdata[1]:.4f})<br>밀도: %{y:.4f}<br>빈도수: %{customdata[2]:d}<extra></extra>"
         ))
-        
+
     # 단기 및 장기 분포 곡선 추가
     fig.add_trace(go.Scatter(
         x=x_eval,
@@ -676,7 +760,7 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
         name='단기 (Within) 분포',
         line=dict(color='#fd7e14', width=2, dash='dash')
     ))
-    
+
     fig.add_trace(go.Scatter(
         x=x_eval,
         y=y_overall,
@@ -685,17 +769,19 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
         line=dict(color='#0056b3', width=2.5)
     ))
 
-    # LSL, USL, Target 수직 가이드라인 추가 (텍스트 가로로 변경 및 그래프 상단 외부 배치)
-    fig.add_vline(x=lsl, line_dash="dash", line_color="#dc3545", line_width=1.5,
-                  annotation=dict(text=f"LSL\n({lsl})", font=dict(color="#dc3545", size=10), 
-                                  yref="paper", y=1.01, yanchor="bottom", textangle=0))
-    fig.add_vline(x=usl, line_dash="dash", line_color="#dc3545", line_width=1.5,
-                  annotation=dict(text=f"USL\n({usl})", font=dict(color="#dc3545", size=10), 
-                                  yref="paper", y=1.01, yanchor="bottom", textangle=0))
-    
+    # LSL, USL, Target 수직 가이드라인 추가 (단측 규격 시 존재하는 선만 표시)
+    if lsl_val is not None:
+        fig.add_vline(x=lsl_val, line_dash="dash", line_color="#dc3545", line_width=1.5,
+                      annotation=dict(text=f"LSL\n({lsl_val})", font=dict(color="#dc3545", size=10),
+                                      yref="paper", y=1.01, yanchor="bottom", textangle=0))
+    if usl_val is not None:
+        fig.add_vline(x=usl_val, line_dash="dash", line_color="#dc3545", line_width=1.5,
+                      annotation=dict(text=f"USL\n({usl_val})", font=dict(color="#dc3545", size=10),
+                                      yref="paper", y=1.01, yanchor="bottom", textangle=0))
+
     if target is not None:
-        fig.add_vline(x=target, line_color="#28a745", line_width=1.5,
-                      annotation=dict(text=f"Target\n({target})", font=dict(color="#28a745", size=10), 
+        fig.add_vline(x=float(target), line_color="#28a745", line_width=1.5,
+                      annotation=dict(text=f"Target\n({target})", font=dict(color="#28a745", size=10),
                                       yref="paper", y=1.01, yanchor="bottom", textangle=0))
 
     fig.update_layout(
@@ -723,57 +809,36 @@ def run_capability_analysis(n_clicks, data_str, d_size, lsl, usl, target, th_mod
     else:
         fig.update_layout(yaxis_title="확률 밀도 (Density)")
 
-    # 다운로드용 스토어 데이터 준비 및 버튼 노출 처리
+    apply_plotly_theme(fig, theme)
+
+    # 다운로드용 안전한 이스케이프 HTML 직렬화 저장 및 버튼 노출 처리
     btn_style = {'marginBottom': '10px', 'padding': '8px 15px', 'backgroundColor': '#6C757D', 'color': 'white', 'border': 'none', 'borderRadius': '5px', 'cursor': 'pointer', 'display': 'inline-block'}
+    stats_html = component_to_html(stats_div)
 
-    return fig, stats_div, stats_div, btn_style
+    return fig, stats_div, stats_html, btn_style
 
-# --- 콜백: 결과 보고서 이미지 다운로드 ---
+
+# --- 콜백: 결과 보고서 다운로드 (PNG 우선, 미설치/실패 시 오프라인 HTML 폴백) ---
 @dash.callback(
     Output("capa-stats-download-component", "data"),
     Input("capa-stats-download-btn", "n_clicks"),
     State('capa-stats-download-store', 'data'),
     prevent_initial_call=True
 )
-def download_capa_report_image(n_clicks, component_dict):
-    if not component_dict: return None
-    
-    inner_html = component_to_html(component_dict)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset='utf-8'>
-        <link rel='stylesheet' href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css'>
-        <style>
-            body {{ 
-                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
-                padding: 40px; 
-                background-color: white; 
-                width: 750px; 
-            }}
-            .table th {{ background-color: #f1f3f5; }}
-        </style>
-    </head>
-    <body>
-        <div style="border: 1px solid #dee2e6; padding: 30px; border-radius: 8px; background-color: #fdfdfd;">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
+def download_capa_report_image(n_clicks, stats_html):
+    if not n_clicks or not stats_html:
+        return dash.no_update
 
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        output_name = "capa_report.png"
-        # 넉넉한 사이즈로 캡처
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(820, 1800))
-        
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "normal_capability_analysis_report.png")
-    return None
+    inner_html = stats_html if isinstance(stats_html, str) else component_to_html(stats_html)
+    body_html = f'<div style="border:1px solid #dee2e6;padding:24px;border-radius:8px;background-color:#fdfdfd;">{inner_html}</div>'
+
+    png_bytes, _err = render_html_to_png_bytes(body_html, width=820, height=1800)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "normal_capability_analysis_report.png")
+
+    # html2image 미설치 또는 캡처 불가 시 폐쇄망 호환 오프라인 HTML 보고서로 자동 폴백
+    offline_html = build_offline_html_report("정규 공정 능력 분석 결과 보고서", inner_html)
+    return dcc.send_string(offline_html, "normal_capability_analysis_report.html")
 
 
 # --- 콜백: 설정 모드에 따른 임계값 활성화/비활성화 처리 및 기본값 세팅 ---

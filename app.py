@@ -8,7 +8,8 @@ app = Dash(
     use_pages=True,
     suppress_callback_exceptions=True,
     external_stylesheets=[dbc.themes.BOOTSTRAP],
-    external_scripts=['/assets/01_config.js', 'https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js']
+    # /assets/01_config.js는 Dash가 assets/에서 자동 로드하므로 중복 등록하지 않음
+    external_scripts=['https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js']
 )
 
 # --- 카테고리별로 깔끔하게 정리된 내비게이션 메뉴 정의 ---
@@ -39,7 +40,14 @@ NAV_GROUPS = [
     ]),
     ("관계 · 실험 최적화", [
         ("/regression", "📈", "상관 · 회귀 분석"),
-        ("/doe", "🧪", "실험 계획법 (DOE)"),
+        ("/doe-design", "🧪", "DOE ① 실험 설계"),
+        ("/doe-analysis", "📊", "DOE ② 결과 분석"),
+    ]),
+    ("머신러닝 (AutoML)", [
+        ("/automl", "🤖", "AutoML 통합 분석"),
+        ("/automl/evaluate", "🧪", "모델 불러오기 · Test 평가"),
+        ("/automl/experiments", "🗂️", "실험 이력 · 모델 비교"),
+        ("/automl/predict", "🎯", "예측 · 공정 역설계"),
     ]),
 ]
 
@@ -105,9 +113,14 @@ def build_sidebar():
     ], className="app-sidebar")
 
 
+from omt_automl.api_server import register_flask_api_routes, create_fastapi_gateway
+
+register_flask_api_routes(app.server)
+
 app.layout = html.Div([
     dcc.Location(id='app-url', refresh=False),
     dcc.Store(id='app-theme-store', data='light', storage_type='local'),
+    dcc.Store(id='app-handoff-store', data={}, storage_type='session'),
     build_sidebar(),
     html.Main(page_container, className="app-content"),
 ], id='app-root', className="app-root theme-light")
@@ -161,7 +174,48 @@ def get_port():
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             if s.connect_ex(('localhost', port)) != 0:
                 return port
+    raise RuntimeError("사용 가능한 포트(8050~8549)를 찾지 못했습니다. 기존 서버 프로세스를 종료한 뒤 다시 시도해 주세요.")
+
+
+# FastAPI + Uvicorn 멀티유저 서버 배포 시 사용되는 ASGI 게이트웨이 객체 (uvicorn app:asgi_app)
+try:
+    asgi_app = create_fastapi_gateway(app)
+except Exception:
+    asgi_app = None
+
+
+def get_local_ip():
+    """사내망/동일 네트워크 접속용 현재 PC의 IP 주소를 반환합니다."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except Exception:
+        return "127.0.0.1"
 
 
 if __name__ == '__main__':
-    app.run(debug=True, port=get_port())
+    import os
+    port = get_port()
+    bind_host = os.environ.get("OMT_HOST", "127.0.0.1")
+    local_ip = get_local_ip()
+    print("=" * 64)
+    print("🚀 [Open Minitab × AutoML] 서버가 시작되었습니다!")
+    print(f"👉 내 컴퓨터에서 접속 (클릭): http://127.0.0.1:{port}")
+    print(f"👉 로컬호스트 접속 (클릭):    http://localhost:{port}")
+    if bind_host == "0.0.0.0":
+        print(f"👉 사내망 동료 PC 접속 주소:  http://{local_ip}:{port}")
+    else:
+        print("💡 (사내망 타 PC 공유 시: $env:OMT_HOST='0.0.0.0' 설정 후 실행)")
+    print("=" * 64)
+    # 보안: 0.0.0.0(외부/사내망 노출) 바인딩 시 Werkzeug 디버거(RCE 위험) 절대 금지
+    is_local_only = bind_host in ("127.0.0.1", "localhost")
+    debug_mode = is_local_only and (os.environ.get("OMT_DEBUG", "0") == "1")
+    try:
+        import uvicorn
+        if asgi_app is not None:
+            uvicorn.run(asgi_app, host=bind_host, port=port)
+        else:
+            app.run(debug=debug_mode, host=bind_host, port=port, threaded=True)
+    except ImportError:
+        app.run(debug=debug_mode, host=bind_host, port=port, threaded=True)

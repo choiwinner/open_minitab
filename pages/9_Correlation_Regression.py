@@ -3,42 +3,65 @@ from dash import dcc, html, register_page
 from dash.dependencies import Input, Output, State
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
+import math
 import numpy as np
 import pandas as pd
 from scipy import stats
-import os
-import tempfile
-import re
-from html2image import Html2Image
+
+from omt_ui.common import (
+    apply_plotly_theme,
+    build_offline_html_report,
+    component_to_html,
+    parse_numeric_text,
+    render_html_to_png_bytes,
+)
 
 register_page(__name__, path='/regression', name='상관 · 회귀 분석', title='상관·회귀 분석 (Correlation & Regression)')
 
-# --- 헬퍼 함수: Dash 컴포넌트를 HTML 문자열로 변환 (리포트 이미지 다운로드용) ---
-def camel_to_kebab(name):
-    return re.sub(r'(?<!^)(?=[A-Z])', '-', name).lower()
 
-def component_to_html(d):
-    if d is None:
-        return ""
-    if isinstance(d, (str, int, float)):
-        return str(d)
-    if isinstance(d, list):
-        return "".join([component_to_html(c) for c in d])
-    if hasattr(d, 'to_plotly_json'):
-        d = d.to_plotly_json()
-    props = d.get('props', {})
-    tag_name = d.get('type', 'div').lower()
-    style_str = ""
-    style = props.get('style')
-    if style:
-        style_parts = [f"{camel_to_kebab(k)}: {v}" for k, v in style.items()]
-        style_str = f' style="{"; ".join(style_parts)}"'
-    class_str = ""
-    class_name = props.get('className')
-    if class_name:
-        class_str = f' class="{class_name}"'
-    children = props.get('children')
-    return f"<{tag_name}{style_str}{class_str}>{component_to_html(children)}</{tag_name}>"
+def _fit_polynomial_ols_qr(x: np.ndarray, y: np.ndarray, deg: int):
+    """
+    X를 표준화(z = (x - mean) / sd)한 뒤 QR 분해로 다항 회귀를 수치 안정적으로 적합하고,
+    이항정리 선형변환 행렬로 원 단위 계수(beta)와 공분산 행렬을 정밀 복원합니다.
+    """
+    x_mean = float(np.mean(x))
+    x_sd = float(np.std(x, ddof=0))
+    if x_sd <= 1e-12:
+        raise ValueError("독립변수 X의 모든 값이 동일하여 회귀 분석을 수행할 수 없습니다.")
+
+    z = (x - x_mean) / x_sd
+    Z_mat = np.column_stack([z ** p for p in range(deg + 1)])
+    Q, R = np.linalg.qr(Z_mat, mode='reduced')
+    try:
+        R_inv = np.linalg.inv(R)
+    except np.linalg.LinAlgError:
+        R_inv = np.linalg.pinv(R)
+
+    z_beta = R_inv @ (Q.T @ y)
+    ztz_inv = R_inv @ R_inv.T
+    y_hat = Z_mat @ z_beta
+    hat_diag = np.sum(Q ** 2, axis=1)
+
+    # z^k = ((x - mu)/sd)^k = sum_{j=0}^k comb(k, j) * (-mu)^(k-j) / sd^k * x^j
+    # beta_x[j] = sum_{k=j}^deg T[j, k] * z_beta[k]
+    T = np.zeros((deg + 1, deg + 1), dtype=float)
+    for k in range(deg + 1):
+        scale_k = x_sd ** k
+        for j in range(k + 1):
+            T[j, k] = math.comb(k, j) * ((-x_mean) ** (k - j)) / scale_k
+
+    beta_x = T @ z_beta
+    xtx_inv_equiv = T @ ztz_inv @ T.T
+    return {
+        "x_mean": x_mean,
+        "x_sd": x_sd,
+        "z_beta": z_beta,
+        "ztz_inv": ztz_inv,
+        "beta": beta_x,
+        "xtx_inv": xtx_inv_equiv,
+        "y_hat": y_hat,
+        "hat_diag": hat_diag,
+    }
 
 
 # 기본 예제 데이터 (공정 온도 X에 따른 증착 두께 Y)
@@ -155,7 +178,8 @@ layout = html.Div(
      Output('reg-results-output', 'children'),
      Output('reg-download-store', 'data'),
      Output('reg-download-btn', 'style')],
-    [Input('run-reg-btn', 'n_clicks')],
+    [Input('run-reg-btn', 'n_clicks'),
+     Input('app-theme-store', 'data')],
     [State('reg-x-name', 'value'),
      State('reg-y-name', 'value'),
      State('reg-x-data', 'value'),
@@ -164,19 +188,17 @@ layout = html.Div(
      State('reg-alpha-slider', 'value'),
      State('reg-predict-x', 'value')]
 )
-def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alpha, pred_x):
-    if n_clicks == 0 or not (x_str and y_str):
+def run_regression_analysis(n_clicks, theme_data, x_name, y_name, x_str, y_str, degree, alpha, pred_x):
+    theme = str(theme_data or 'light')
+    if not n_clicks or not (x_str and y_str):
         empty_fig = go.Figure()
         empty_fig.update_layout(
             title="X, Y 데이터를 입력하고 '상관 · 회귀 분석 실행' 버튼을 클릭하세요.",
             height=160,
-            paper_bgcolor='rgba(0,0,0,0)',
-            plot_bgcolor='rgba(0,0,0,0)',
-            font={'color': '#888'},
             xaxis={'visible': False}, yaxis={'visible': False},
-            annotations=[{'text': '기본 예제 데이터가 입력되어 있습니다. 버튼을 눌러 바로 실행해 보세요.', 'xref': 'paper', 'yref': 'paper', 'showarrow': False, 'font': {'size': 15, 'color': '#888'}}]
+            annotations=[{'text': '기본 예제 데이터가 입력되어 있습니다. 버튼을 눌러 바로 실행해 보세요.', 'xref': 'paper', 'yref': 'paper', 'showarrow': False, 'font': {'size': 15}}]
         )
-        return empty_fig, "분석 대기 중... (상단의 '상관 · 회귀 분석 실행' 버튼을 클릭하세요)", None, {'display': 'none'}
+        return apply_plotly_theme(empty_fig, theme), "분석 대기 중... (상단의 '상관 · 회귀 분석 실행' 버튼을 클릭하세요)", None, {'display': 'none'}
 
     x_label = x_name.strip() if x_name and x_name.strip() else "X"
     y_label = y_name.strip() if y_name and y_name.strip() else "Y"
@@ -185,30 +207,39 @@ def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alph
     conf_pct = (1.0 - alpha_val) * 100.0
 
     try:
-        x = np.array([float(t) for t in re.split(r'[\s,;]+', x_str.strip()) if t], dtype=float)
-        y = np.array([float(t) for t in re.split(r'[\s,;]+', y_str.strip()) if t], dtype=float)
-    except ValueError:
-        err = "오류: X 또는 Y 데이터에 숫자가 아닌 값이 포함되어 있습니다."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        x = parse_numeric_text(x_str)
+        y = parse_numeric_text(y_str)
+    except ValueError as e:
+        err = f"오류: X 또는 Y 데이터 파싱 실패 ({e})"
+        return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     if len(x) != len(y):
         err = f"오류: X 데이터 개수({len(x)}개)와 Y 데이터 개수({len(y)}개)가 일치해야 합니다."
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     n = len(x)
     if n <= deg + 1:
         err = f"오류: {deg}차 회귀 분석을 수행하려면 최소 {deg + 2}쌍 이상의 데이터가 필요합니다. (현재 {n}쌍)"
-        return go.Figure(layout=dict(height=140, paper_bgcolor='rgba(0,0,0,0)', plot_bgcolor='rgba(0,0,0,0)', xaxis=dict(visible=False), yaxis=dict(visible=False))), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+        return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
 
     # 1. 상관 분석 (Pearson & Spearman)
+    if np.std(x) <= 1e-12 or np.std(y) <= 1e-12:
+        err = "오류: X 또는 Y 데이터의 모든 값이 동일하여 상관·회귀 분석을 수행할 수 없습니다."
+        return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(err, style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
     pearson_r, pearson_p = stats.pearsonr(x, y)
     spearman_r, spearman_p = stats.spearmanr(x, y)
 
-    # 2. 최소제곱법(OLS) 다항 회귀 행렬 연산
-    X_mat = np.column_stack([x ** p for p in range(deg + 1)])
-    xtx_inv = np.linalg.pinv(X_mat.T @ X_mat)
-    beta = xtx_inv @ (X_mat.T @ y)
-    y_hat = X_mat @ beta
+    # 2. 표준화 QR 기반 수치 안정적 다항 회귀 적합
+    try:
+        fit = _fit_polynomial_ols_qr(x, y, deg)
+    except ValueError as e:
+        return apply_plotly_theme(go.Figure(layout=dict(height=140, xaxis=dict(visible=False), yaxis=dict(visible=False))), theme), html.Div(f"오류: {e}", style={'color': 'red', 'fontWeight': 'bold'}), None, {'display': 'none'}
+
+    x_mean, x_sd = fit["x_mean"], fit["x_sd"]
+    z_beta, ztz_inv = fit["z_beta"], fit["ztz_inv"]
+    beta, xtx_inv = fit["beta"], fit["xtx_inv"]
+    y_hat = fit["y_hat"]
     residuals = y - y_hat
 
     df_reg = deg
@@ -227,12 +258,11 @@ def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alph
     f_reg = ms_reg / ms_err if ms_err > 0 else np.nan
     p_reg = stats.f.sf(f_reg, df_reg, df_err) if not np.isnan(f_reg) else np.nan
 
-    # R-sq, R-sq(adj), R-sq(pred) 계산
     r_sq = (ss_reg / ss_tot * 100.0) if ss_tot > 0 else 0.0
     r_sq_adj = max(0.0, (1.0 - (ms_err / (ss_tot / df_tot))) * 100.0) if ss_tot > 0 else 0.0
 
-    # 레버리지(h_ii) 및 PRESS 통계량으로 R-sq(pred) 산출
-    hat_diag = np.einsum('ij,jk,ik->i', X_mat, xtx_inv, X_mat)
+    # QR 직교 기저에서 산출된 정확한 레버리지(h_ii)로 PRESS 계산
+    hat_diag = fit["hat_diag"]
     denom_press = np.where(np.abs(1.0 - hat_diag) < 1e-9, 1e-9, 1.0 - hat_diag)
     press = float(np.sum((residuals / denom_press) ** 2))
     r_sq_pred = max(0.0, (1.0 - press / ss_tot) * 100.0) if ss_tot > 0 else 0.0
@@ -272,20 +302,21 @@ def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alph
     # 잔차 정규성 검정 (Shapiro-Wilk)
     _, shapiro_p = stats.shapiro(residuals) if n >= 3 else (np.nan, np.nan)
 
-    # 특정 X0 값에 대한 예측 (입력된 경우)
+    # 특정 X0 값에 대한 예측 (표준화 공간에서 정밀 산출)
     pred_section = None
     x0_val, y0_hat = None, None
     if pred_x is not None and str(pred_x).strip() != "":
         x0_val = float(pred_x)
-        x0_vec = np.array([x0_val ** p for p in range(deg + 1)], dtype=float)
-        y0_hat = float(x0_vec @ beta)
-        se_fit_0 = float(s_err * np.sqrt(max(0.0, x0_vec @ xtx_inv @ x0_vec)))
+        z0 = (x0_val - x_mean) / x_sd
+        z0_vec = np.array([z0 ** p for p in range(deg + 1)], dtype=float)
+        y0_hat = float(z0_vec @ z_beta)
+        se_fit_0 = float(s_err * np.sqrt(max(0.0, z0_vec @ ztz_inv @ z0_vec)))
         se_pred_0 = float(np.sqrt(ms_err + se_fit_0 ** 2))
         ci_0 = (y0_hat - t_crit * se_fit_0, y0_hat + t_crit * se_fit_0)
         pi_0 = (y0_hat - t_crit * se_pred_0, y0_hat + t_crit * se_pred_0)
 
         pred_section = html.Div([
-            html.H4(f"4. 지정 조건 ({x_label} = {x0_val:g})에 대한 예측 결과", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
+            html.H4(f"3. 지정 조건 ({x_label} = {x0_val:g})에 대한 예측 결과", style={'borderBottom': '1px solid #ddd', 'paddingBottom': '5px'}),
             html.Table([
                 html.Thead(html.Tr([
                     html.Th(f"입력값 ({x_label})"),
@@ -420,16 +451,17 @@ def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alph
         horizontal_spacing=0.12
     )
 
-    # (1, 1) Fitted Line + CI + PI Band
+    # (1, 1) Fitted Line + CI + PI Band (표준화 좌표에서 수치 안정적 계산)
     x_min, x_max = float(np.min(x)), float(np.max(x))
     if x0_val is not None:
         x_min, x_max = min(x_min, x0_val), max(x_max, x0_val)
     span = x_max - x_min if x_max > x_min else 1.0
     x_grid = np.linspace(x_min - 0.05 * span, x_max + 0.05 * span, 200)
-    Xg_mat = np.column_stack([x_grid ** p for p in range(deg + 1)])
-    y_grid = Xg_mat @ beta
+    z_grid = (x_grid - x_mean) / x_sd
+    Zg_mat = np.column_stack([z_grid ** p for p in range(deg + 1)])
+    y_grid = Zg_mat @ z_beta
 
-    se_fit_grid = s_err * np.sqrt(np.maximum(0.0, np.einsum('ij,jk,ik->i', Xg_mat, xtx_inv, Xg_mat)))
+    se_fit_grid = s_err * np.sqrt(np.maximum(0.0, np.einsum('ij,jk,ik->i', Zg_mat, ztz_inv, Zg_mat)))
     se_pred_grid = np.sqrt(ms_err + se_fit_grid ** 2)
 
     ci_u_grid, ci_l_grid = y_grid + t_crit * se_fit_grid, y_grid - t_crit * se_fit_grid
@@ -482,12 +514,11 @@ def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alph
 
     fig.update_layout(
         title_text=f"<b>{y_label} vs {x_label} 적합선 플롯 및 잔차 진단</b>",
-        title_x=0.5, height=850, plot_bgcolor='white',
+        title_x=0.5, height=850,
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
         margin=dict(l=50, r=40, t=90, b=50)
     )
-    fig.update_xaxes(showgrid=True, gridcolor='#eee')
-    fig.update_yaxes(showgrid=True, gridcolor='#eee')
+    fig = apply_plotly_theme(fig, theme)
 
     btn_style = {
         'display': 'inline-block', 'marginBottom': '10px', 'padding': '8px 15px',
@@ -500,36 +531,16 @@ def run_regression_analysis(n_clicks, x_name, y_name, x_str, y_str, degree, alph
     Output("reg-download-component", "data"),
     Input("reg-download-btn", "n_clicks"),
     State("reg-download-store", "data"),
+    State("reg-plot-graph", "figure"),
     prevent_initial_call=True
 )
-def download_regression_report(n_clicks, component_dict):
-    if not component_dict:
+def download_regression_report(n_clicks, component_dict, fig_dict):
+    if not n_clicks or not component_dict:
         return None
     inner_html = component_to_html(component_dict)
-    html_content = f"""
-    <html>
-    <head>
-        <meta charset="utf-8">
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css">
-        <style>
-            body {{ font-family: 'Malgun Gothic', 'Segoe UI', sans-serif; padding: 35px; background-color: white; width: 840px; }}
-            .table th {{ background-color: #f1f3f5; }}
-        </style>
-    </head>
-    <body>
-        <div style="border: 1px solid #dee2e6; padding: 25px; border-radius: 8px; background-color: #fdfdfd;">
-            {inner_html}
-        </div>
-    </body>
-    </html>
-    """
-    hti = Html2Image()
-    with tempfile.TemporaryDirectory() as _:
-        output_name = "reg_report.png"
-        hti.screenshot(html_str=html_content, save_as=output_name, size=(900, 1450))
-        if os.path.exists(output_name):
-            with open(output_name, "rb") as f:
-                content = f.read()
-            os.remove(output_name)
-            return dcc.send_bytes(content, "correlation_regression_report.png")
-    return None
+    png_bytes, _ = render_html_to_png_bytes(inner_html, width=900, height=1450)
+    if png_bytes:
+        return dcc.send_bytes(png_bytes, "correlation_regression_report.png")
+    fig_obj = go.Figure(fig_dict) if fig_dict else None
+    html_rep = build_offline_html_report("상관 · 회귀 분석 보고서", inner_html, fig=fig_obj)
+    return dict(content=html_rep, filename="correlation_regression_report.html")

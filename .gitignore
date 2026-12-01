@@ -29,3 +29,16 @@ file_system_backend/
 .idea/
 .DS_Store
 Thumbs.db
+._*
+~$*
+
+# AutoML 런타임 워크스페이스 (로컬 실험 결과 · 대용량 .pkl 모델 · 임시 세션 캐시)
+automl_workspace/
+
+# 보안 · 환경변수 · 키/인증서 파일 (API 키 유출 방지)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx

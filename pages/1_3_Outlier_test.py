@@ -8,6 +8,13 @@ from scipy import stats
 import re
 from datetime import datetime
 
+from omt_ui.common import (
+    apply_plotly_theme,
+    build_offline_html_report,
+    component_to_html,
+    parse_numeric_text,
+)
+
 register_page(__name__, path='/1-3-outlier-test', name='이상점 검정 (Grubbs)', title='이상점 검정 (Grubbs)')
 
 SAMPLE_OUTLIER_DATA = """10.12
@@ -25,41 +32,6 @@ SAMPLE_OUTLIER_DATA = """10.12
 9.96
 10.09
 10.01"""
-
-
-def component_to_html(component):
-    """Dash 컴포넌트를 독립 HTML 문자열로 직렬화합니다."""
-    if component is None or isinstance(component, bool):
-        return ""
-    if isinstance(component, (str, int, float)):
-        return str(component)
-    if isinstance(component, list):
-        return "".join(component_to_html(c) for c in component)
-
-    if hasattr(component, 'to_plotly_json'):
-        d = component.to_plotly_json()
-    elif isinstance(component, dict):
-        d = component
-    else:
-        return str(component)
-
-    tag_name = d.get('type', 'div').lower()
-    props = d.get('props', {})
-
-    style_dict = props.get('style', {})
-    style_parts = []
-    for k, v in style_dict.items():
-        k_kebab = re.sub('([A-Z])', r'-\1', k).lower()
-        style_parts.append(f"{k_kebab}:{v}")
-    style_str = f' style="{"; ".join(style_parts)}"' if style_parts else ""
-
-    class_name = props.get('className', '')
-    class_str = f' class="{class_name}"' if class_name else ""
-
-    children = props.get('children', [])
-    if tag_name in ['br', 'hr', 'img', 'input']:
-        return f"<{tag_name}{class_str}{style_str} />"
-    return f"<{tag_name}{class_str}{style_str}>{component_to_html(children)}</{tag_name}>"
 
 
 def calc_single_grubbs(arr, alpha=0.05, side='both'):
@@ -94,7 +66,7 @@ def calc_single_grubbs(arr, alpha=0.05, side='both'):
         p_val = 0.0
     else:
         t_sq = (n * (n - 2) * (g_stat ** 2)) / denom
-        tail_prob = 1.0 - stats.t.cdf(np.sqrt(max(0.0, t_sq)), n - 2)
+        tail_prob = float(stats.t.sf(np.sqrt(max(0.0, t_sq)), n - 2))
         p_val = float(min(1.0, (2 * n if side == 'both' else n) * tail_prob))
 
     return {'val': val, 'g': float(g_stat), 'g_crit': float(g_crit), 'p': p_val}
@@ -211,18 +183,23 @@ def fill_outlier_sample(_s, _c):
 @callback(
     Output('outlier-result-area', 'children'),
     Input('run-outlier-btn', 'n_clicks'),
+    Input('app-theme-store', 'data'),
     State('outlier-data-input', 'value'),
     State('outlier-side-input', 'value'),
     State('outlier-alpha-input', 'value'),
     prevent_initial_call=True
 )
-def update_outlier_analysis(n, data_str, side, alpha):
+def update_outlier_analysis(n, theme_data, data_str, side, alpha):
+    if not n:
+        return no_update
+    theme = str(theme_data or 'light')
     if not data_str or not data_str.strip():
         return dbc.Alert("데이터를 입력한 뒤 '분석 실행' 버튼을 클릭하세요.", color="warning")
     try:
-        data = [float(x) for x in re.split(r'[\s,]+', data_str.strip()) if x]
-    except ValueError:
-        return dbc.Alert("오류: 올바른 숫자 데이터를 입력하세요.", color="danger")
+        arr_in = parse_numeric_text(data_str)
+        data = arr_in.tolist()
+    except ValueError as e:
+        return dbc.Alert(f"오류: {e}", color="danger")
 
     if len(data) < 3:
         return dbc.Alert(f"오류: Grubbs 이상점 검정을 위해서는 최소 3개 이상의 데이터가 필요합니다. (현재 {len(data)}개)", color="danger")
@@ -309,7 +286,6 @@ def update_outlier_analysis(n, data_str, side, alpha):
             for step_i, o in enumerate(outliers)
         ]
     else:
-        rows = [html.Tr([html.Td("-", colSpan=6, style={'textAlign': 'center', 'color': '#64748b'}), ])]
         rows = [html.Tr([
             html.Td("-"), html.Td("-"), html.Td("발견된 특이치 없음"),
             html.Td(f"{first_step['g']:.4f}"), html.Td(f"{first_step['g_crit']:.4f}"), html.Td(f"{first_step['p']:.4f}")
@@ -386,10 +362,11 @@ def update_outlier_analysis(n, data_str, side, alpha):
     fig.update_xaxes(title_text="측정값", row=1, col=1)
     fig.update_xaxes(title_text="이론적 분위수 (Theoretical Quantiles)", row=1, col=2)
     fig.update_yaxes(title_text="표본 분위수 (Sample Quantiles)", row=1, col=2)
-    fig.update_layout(height=430, plot_bgcolor='white', margin=dict(l=30, r=30, t=50, b=40), legend=dict(orientation='h', y=-0.18))
+    fig.update_layout(height=430, margin=dict(l=30, r=30, t=50, b=40), legend=dict(orientation='h', y=-0.18))
+    fig = apply_plotly_theme(fig, theme)
 
     return html.Div([
-        dbc.Button("📥 리포트 다운로드 (HTML)", id='download-outlier-img-btn', color="success", className="mb-3", style={'fontWeight': 'bold'}),
+        dbc.Button("📥 리포트 다운로드 (HTML · 오프라인 호환)", id='download-outlier-img-btn', color="success", className="mb-3", style={'fontWeight': 'bold'}),
         html.Div([method_box, stats_table, outlier_box], id='outlier-report-content'),
         dcc.Graph(id='outlier-plot', figure=fig, config={'displayModeBar': True})
     ])
@@ -406,31 +383,11 @@ def download_outlier_report(n, children, fig_dict):
     if not n or not children:
         return no_update
     inner_stats = component_to_html(children)
-    fig_html = ""
-    if fig_dict:
-        fig_obj = go.Figure(fig_dict)
-        fig_html = fig_obj.to_html(full_html=False, include_plotlyjs='cdn')
-
+    fig_obj = go.Figure(fig_dict) if fig_dict else None
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    html_str = f"""<!DOCTYPE html>
-<html lang="ko">
-<head>
-    <meta charset="UTF-8">
-    <title>이상점 검정 (Grubbs) 분석 리포트</title>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
-    <style>
-        body {{ font-family: 'Malgun Gothic', -apple-system, sans-serif; background: #f8fafc; color: #1e293b; padding: 30px; }}
-        .report-box {{ max-width: 1100px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); }}
-    </style>
-</head>
-<body>
-    <div class="report-box">
-        <h2 style="font-weight:800; border-bottom:2px solid #2563eb; padding-bottom:10px;">🚨 이상점 검정 (Grubbs' Outlier Test) 리포트</h2>
-        <p style="color:#64748b; font-size:13px;">생성 일시: {now_str}</p>
-        {inner_stats}
-        <hr/>
-        {fig_html}
-    </div>
-</body>
-</html>"""
+    html_str = build_offline_html_report(
+        f"🚨 이상점 검정 (Grubbs' Outlier Test) 리포트 ({now_str})",
+        inner_stats,
+        fig=fig_obj,
+    )
     return dict(content=html_str, filename="outlier_test_report.html")
