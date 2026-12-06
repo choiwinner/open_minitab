@@ -58,21 +58,56 @@
 
 ## 💻 설치 및 사내 폐쇄망 반입 방법
 
-본 프로젝트는 `pip` 패키지 설치만으로 동작하며, 나머지 모든 통계·AutoML·튜닝 Advisor·보고서 엔진은 순수 Python 폴더(`omt_stats/`, `omt_automl/`, `pages/`, `config/`)로 구현되어 있어 **폴더 복사만으로 폐쇄망 이전이 가능**합니다.
+본 프로젝트는 **외부 CDN 의존성 0건(100% 완전 오프라인)**으로 구성되어 있습니다. Bootstrap 5.3.1 CSS(`assets/00_bootstrap.min.css`), FastAPI Swagger UI(`offline/static/swagger-ui/`), Dash/Plotly 런타임 번들이 모두 로컬에서 서빙되며, 나머지 모든 통계·AutoML·튜닝 Advisor·보고서 엔진도 순수 Python 폴더(`omt_stats/`, `omt_automl/`, `pages/`, `config/`)로 구현되어 있어 **외부 인터넷 없이 폐쇄망에서 단독 실행**할 수 있습니다.
 
-### 1. 일반 환경 (`uv` 또는 `pip`) 설치
+### 1. 일반 환경 (`uv` 권장) 설치
 ```powershell
 cd c:\python\open_minitab
 uv venv .venv
 uv pip install -r requirements.txt
 ```
 
-### 2. 사내 폐쇄망(Air-Gapped) Wheel 반입 설치
-1. 외부 인터넷 PC에서 `offline\download_wheels.ps1` 실행 → `wheelhouse/` 폴더에 `.whl` 파일 생성
-2. 프로젝트 폴더 전체를 사내 서버로 복사한 뒤 오프라인 설치:
-   ```powershell
-   .venv\Scripts\pip.exe install --no-index --find-links=./wheelhouse -r requirements.txt
-   ```
+### 2. 사내 폐쇄망(Air-Gapped) 반입 및 오프라인 설치
+
+> ⚠️ **Python 버전 일치 주의**: 외부 PC에서 Wheel을 수집할 때와 폐쇄망 PC에 설치할 때의 **Python 주/부 버전(예: 3.12)**이 같아야 바이너리 패키지(`numpy`, `scipy`, `lightgbm`, `xgboost`, `catboost` 등)가 정상 설치됩니다.
+
+#### Step 1) 외부 인터넷 PC에서 오프라인 패키지(`wheelhouse/`) 수집
+```powershell
+cd c:\python\open_minitab
+
+# 기본 실행: 프로젝트 .venv의 Python 버전을 자동 감지하여 호환 Wheel 수집
+powershell -ExecutionPolicy Bypass -File offline\download_wheels.ps1
+
+# (선택) 폐쇄망 PC의 Python 버전을 직접 지정해야 하는 경우 (예: 3.12)
+powershell -ExecutionPolicy Bypass -File offline\download_wheels.ps1 -PythonVersion 3.12
+
+# (선택) AutoGluon Tabular 풀 엔진까지 함께 수집하는 경우
+powershell -ExecutionPolicy Bypass -File offline\download_wheels.ps1 -IncludeAutoGluon
+```
+- 스크립트 실행 시 로컬 오프라인 정적 자산 3종(`assets/00_bootstrap.min.css`, `offline/static/swagger-ui/swagger-ui.css`, `swagger-ui-bundle.js`) 존재 여부를 자동 검증한 뒤 `wheelhouse/` 폴더에 `.whl` 파일을 저장합니다.
+- `wheelhouse/` 폴더는 대용량 패키지 캐시이므로 `.gitignore`에 제외되어 Git에 커밋되지 않습니다.
+
+#### Step 2) 폐쇄망 PC로 프로젝트 복사 및 오프라인 설치
+1. 프로젝트 폴더 전체(`wheelhouse/` 포함, `.venv/`는 제외 권장)를 압축하여 폐쇄망 PC로 복사합니다.
+2. 폐쇄망 PC에서 가상환경을 생성하고 인터넷 연결 없이 오프라인 설치합니다.
+   - **`uv`가 설치된 경우 (권장)**:
+     ```powershell
+     cd c:\python\open_minitab
+     uv venv .venv --no-python-downloads
+     uv pip install --no-index --find-links ./wheelhouse -r requirements.txt
+     ```
+   - **`uv` 없이 표준 Python만 설치된 경우**:
+     ```powershell
+     cd c:\python\open_minitab
+     python -m venv .venv
+     .venv\Scripts\pip.exe install --no-index --find-links=./wheelhouse -r requirements.txt
+     ```
+
+#### Step 3) 폐쇄망 설치 및 CDN 제로(오프라인) 무결성 검증
+```powershell
+.venv\Scripts\python.exe -X utf8 offline/verify_system.py
+```
+- **전체 8단계 검증**이 자동 실행되며, 8단계에서 Dash(`/`)·FastAPI(`/docs`)·독립 HTML 보고서의 외부 CDN 참조 0건과 로컬 Bootstrap/Swagger UI 서빙을 최종 확인합니다.
 
 ---
 
@@ -80,17 +115,21 @@ uv pip install -r requirements.txt
 
 ### 1. 웹 애플리케이션 실행
 ```powershell
+# 내 PC 전용 실행 (기본값: 127.0.0.1)
 .venv\Scripts\python.exe app.py
+
+# 사내망 동료 PC와 함께 접속할 때 (0.0.0.0 바인딩 · 사내 IP 자동 표시)
+$env:OMT_HOST='0.0.0.0'; .venv\Scripts\python.exe app.py
 ```
 - `fastapi`와 `uvicorn`이 설치된 경우 자동으로 **FastAPI + Uvicorn 멀티유저 서버**로 기동되며, 미설치 환경에서는 **멀티스레드 Dash/Flask 서버(`threaded=True`)**로 즉시 기동됩니다.
-- 브라우저에서 **`http://localhost:8050`** (또는 사내망 IP `http://<서버IP>:8050`)으로 접속합니다.
+- 브라우저에서 **`http://127.0.0.1:8050`** (또는 사내망 IP `http://<서버IP>:8050`)으로 접속하며, REST API 문서 **`http://127.0.0.1:8050/docs`**도 외부 CDN 없이 로컬 Swagger UI로 동작합니다.
 
 ### 2. 단독 CLI 모드 실행 (웹 브라우저 없이 배치 학습)
 ```powershell
 .venv\Scripts\python.exe -X utf8 -m omt_automl --sample semi_thickness_reg --device auto
 ```
 
-### 3. 전체 시스템 무결성 자동 검증 실행
+### 3. 전체 시스템 무결성 자동 검증 실행 (8단계 · CDN 제로 포함)
 ```powershell
 .venv\Scripts\python.exe -X utf8 offline/verify_system.py
 ```

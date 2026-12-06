@@ -4,11 +4,12 @@ __pycache__/
 *$py.class
 *.so
 
-# 가상환경 (uv / venv)
+# 가상환경 (uv / venv) 및 오프라인 반입용 대용량 Wheel 캐시
 .venv/
 venv/
 env/
 ENV/
+wheelhouse/
 
 # 런타임 캐시 및 임시 업로드 폴더
 cache/

@@ -169,10 +169,12 @@ def register_flask_api_routes(flask_server: Any) -> None:
 
 def create_fastapi_gateway(dash_app: Any) -> Any:
     """
-    FastAPI 및 Uvicorn 환경에서 네이티브 OpenAPI(/docs) 기반 /api/automl/* 엔드포인트와
-    Dash WSGIMiddleware를 함께 구성합니다.
+    FastAPI 및 Uvicorn 환경에서 폐쇄망 호환 로컬 Swagger UI(/docs) 기반 /api/automl/* 엔드포인트와
+    Dash WSGIMiddleware를 함께 구성합니다. (외부 CDN 참조 0건)
     """
     from fastapi import FastAPI, Header, HTTPException
+    from fastapi.openapi.docs import get_swagger_ui_html
+    from fastapi.staticfiles import StaticFiles
     try:
         from a2wsgi import WSGIMiddleware
     except ImportError:
@@ -183,11 +185,37 @@ def create_fastapi_gateway(dash_app: Any) -> Any:
         exp_id: str = Field(..., min_length=1, description="등록된 AutoML 실험 ID")
         inputs: Dict[str, Any] = Field(default_factory=dict, description="예측 입력 인자 딕셔너리")
 
+    # 폐쇄망 호환: 기본 CDN 기반 /docs · /redoc 비활성화 후 로컬 정적 자산으로 /docs 제공
     fastapi_app = FastAPI(
         title="Open Minitab × AutoML Enterprise Server",
         description="사내 멀티유저 통계 분석 및 AutoML 통합 API 서버",
         version="2.1.0",
+        docs_url=None,
+        redoc_url=None,
     )
+
+    swagger_static_dir = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "offline",
+        "static",
+        "swagger-ui",
+    )
+    if os.path.isdir(swagger_static_dir):
+        fastapi_app.mount(
+            "/static/swagger-ui",
+            StaticFiles(directory=swagger_static_dir),
+            name="swagger-ui-static",
+        )
+
+        @fastapi_app.get("/docs", include_in_schema=False)
+        def custom_swagger_ui_html():
+            return get_swagger_ui_html(
+                openapi_url=fastapi_app.openapi_url or "/openapi.json",
+                title=f"{fastapi_app.title} - Swagger UI",
+                swagger_js_url="/static/swagger-ui/swagger-ui-bundle.js",
+                swagger_css_url="/static/swagger-ui/swagger-ui.css",
+                swagger_favicon_url="/_favicon.ico",
+            )
 
     def _require_auth(authorization: Optional[str], x_api_key: Optional[str]) -> None:
         if not _check_api_auth_headers(authorization, x_api_key):

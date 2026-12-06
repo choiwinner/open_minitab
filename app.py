@@ -1,15 +1,14 @@
 # uv 가상환경(.venv) 기반 실행: .venv\Scripts\python.exe app.py
 import socket
 from dash import Dash, html, dcc, page_container, Input, Output, State, ALL, ctx, no_update
-import dash_bootstrap_components as dbc
 
 app = Dash(
     __name__,
     use_pages=True,
     suppress_callback_exceptions=True,
-    external_stylesheets=[dbc.themes.BOOTSTRAP],
-    # /assets/01_config.js는 Dash가 assets/에서 자동 로드하므로 중복 등록하지 않음
-    external_scripts=['https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js']
+    # 사내 폐쇄망(오프라인) 완전 호환: Dash/Plotly/Bootstrap 자산을 모두 로컬에서만 서빙
+    # (Bootstrap 5.3.1 CSS는 assets/00_bootstrap.min.css로 가장 먼저 자동 로드됨)
+    serve_locally=True,
 )
 
 # --- 카테고리별로 깔끔하게 정리된 내비게이션 메뉴 정의 ---
@@ -185,13 +184,26 @@ except Exception:
 
 
 def get_local_ip():
-    """사내망/동일 네트워크 접속용 현재 PC의 IP 주소를 반환합니다."""
+    """사내망/폐쇄망 환경에서도 외부 인터넷 주소 의존 없이 현재 PC의 사내 IPv4 주소를 반환합니다."""
+    # 1) 사설망 대역 대상 UDP 소켓 라우팅 테이블 조회 (실제 패킷 전송 없음)
+    for probe_ip in ("10.255.255.255", "192.168.0.1", "172.16.0.1"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect((probe_ip, 80))
+                ip = s.getsockname()[0]
+                if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                    return ip
+        except Exception:
+            continue
+    # 2) 호스트명 기반 로컬 네트워크 인터페이스 IPv4 폴백
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                return ip
     except Exception:
-        return "127.0.0.1"
+        pass
+    return "127.0.0.1"
 
 
 if __name__ == '__main__':

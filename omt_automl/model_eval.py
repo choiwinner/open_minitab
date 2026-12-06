@@ -1595,7 +1595,7 @@ def build_external_eval_html(
     for title, fig in (figures_dict or {}).items():
         if fig is None:
             continue
-        fig_html = pio.to_html(fig, full_html=False, include_plotlyjs=("inline" if first else False), config={"responsive": True, "displaylogo": False})
+        fig_html = pio.to_html(fig, full_html=False, include_plotlyjs=(True if first else False), config={"responsive": True, "displaylogo": False})
         first = False
         chart_blocks.append(f"<div class='card'><h3>{html.escape(str(title))}</h3>{fig_html}</div>")
 

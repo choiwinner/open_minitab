@@ -7,6 +7,7 @@ Open Minitab × AutoML 통합 시스템 전체 무결성·보안·통계·실엔
 
 import ast
 import os
+import re
 import sys
 import time
 
@@ -100,6 +101,78 @@ def _verify_security_and_stats() -> None:
     assert blk_ids is not None and len(conf_2fi) >= 1, f"DOE 블록 2FI 교락 경고 누락: {conf_2fi}"
 
 
+def _verify_offline_zero_cdn(main_app, sample_html_report: str) -> None:
+    """폐쇄망(Air-Gapped) 실행을 위해 외부 CDN 참조가 0건인지 정적·동적으로 검증합니다."""
+    from starlette.testclient import TestClient
+    import plotly.graph_objects as go
+    from omt_ui.common import build_offline_html_report
+
+    # 1) 필수 로컬 정적 자산 존재 및 최소 크기 확인
+    bs_path = os.path.join(ROOT_DIR, "assets", "00_bootstrap.min.css")
+    sw_css = os.path.join(ROOT_DIR, "offline", "static", "swagger-ui", "swagger-ui.css")
+    sw_js = os.path.join(ROOT_DIR, "offline", "static", "swagger-ui", "swagger-ui-bundle.js")
+    for p, min_sz in ((bs_path, 100_000), (sw_css, 50_000), (sw_js, 500_000)):
+        assert os.path.isfile(p) and os.path.getsize(p) >= min_sz, f"오프라인 정적 자산 누락/손상: {p}"
+
+    # 2) assets/ 및 swagger-ui/ 정적 자산 내 외부 CSS URL · sourceMappingURL 잔존 차단
+    ext_css_url_re = re.compile(r"(?:@import|url\s*\()\s*['\"]?\s*(?:https?:)?//", re.I)
+    sourcemap_re = re.compile(r"sourceMappingURL=", re.I)
+    for check_dir in (os.path.join(ROOT_DIR, "assets"), os.path.join(ROOT_DIR, "offline", "static", "swagger-ui")):
+        for root, _, files in os.walk(check_dir):
+            for fn in files:
+                if not fn.endswith((".css", ".js")):
+                    continue
+                fp = os.path.join(root, fn)
+                content = open(fp, "r", encoding="utf-8").read()
+                assert not sourcemap_re.search(content), f"sourceMappingURL 주석 잔존(404 유발): {fp}"
+                if fn.endswith(".css"):
+                    assert not ext_css_url_re.search(content), f"CSS 내 외부 URL 참조 발견: {fp}"
+
+    # 3) Dash 앱 설정 (serve_locally=True 및 external_stylesheets/scripts 외부 URL 0건)
+    assert main_app.app.config.get("serve_locally") is True, "Dash serve_locally가 True가 아닙니다."
+    ext_url_re = re.compile(r"^(?:https?:)?//", re.I)
+    for key in ("external_stylesheets", "external_scripts"):
+        for item in main_app.app.config.get(key) or []:
+            val = item.get("href") or item.get("src") if isinstance(item, dict) else str(item)
+            assert not ext_url_re.match(str(val).strip()), f"Dash {key}에 외부 CDN URL 잔존: {val}"
+
+    # 4) Dash 렌더링 HTML('/') 내 <link>/<script> 외부 URL 0건 및 Bootstrap 로드 순서 검증
+    attr_ext_re = re.compile(r"""<(?:link|script)\b[^>]*(?:href|src)\s*=\s*["']\s*((?:https?:)?//[^"']+)["']""", re.I)
+    with main_app.app.server.test_client() as client:
+        r_idx = client.get("/")
+        assert r_idx.status_code == 200, "Dash 루트 HTML 응답 오류"
+        idx_html = r_idx.data.decode("utf-8")
+        ext_hits = attr_ext_re.findall(idx_html)
+        assert not ext_hits, f"Dash 루트 HTML에 외부 CDN 태그 잔존: {ext_hits}"
+        pos_bs = idx_html.find("/assets/00_bootstrap.min.css")
+        pos_theme = idx_html.find("/assets/theme.css")
+        pos_automl = idx_html.find("/assets/automl.css")
+        assert pos_bs != -1, "로컬 Bootstrap CSS(/assets/00_bootstrap.min.css)가 로드되지 않았습니다."
+        assert pos_bs < pos_automl and pos_bs < pos_theme, "Bootstrap CSS가 커스텀 CSS보다 먼저 로드되어야 합니다."
+        r_bs = client.get("/assets/00_bootstrap.min.css")
+        assert r_bs.status_code == 200 and len(r_bs.data) >= 100_000, "로컬 Bootstrap CSS 서빙 실패"
+
+    # 5) FastAPI /docs 및 로컬 Swagger UI 정적 자산 서빙·CDN 0건 검증
+    tc = TestClient(main_app.asgi_app)
+    r_docs = tc.get("/docs")
+    assert r_docs.status_code == 200, f"FastAPI /docs 응답 오류: {r_docs.status_code}"
+    docs_ext = attr_ext_re.findall(r_docs.text)
+    assert not docs_ext, f"FastAPI /docs에 외부 CDN 태그 잔존: {docs_ext}"
+    assert "/static/swagger-ui/swagger-ui.css" in r_docs.text, "로컬 Swagger UI CSS 링크 누락"
+    assert "/static/swagger-ui/swagger-ui-bundle.js" in r_docs.text, "로컬 Swagger UI JS 링크 누락"
+    assert tc.get("/static/swagger-ui/swagger-ui.css").status_code == 200, "Swagger UI CSS 서빙 실패"
+    assert tc.get("/static/swagger-ui/swagger-ui-bundle.js").status_code == 200, "Swagger UI JS 서빙 실패"
+
+    # 6) 독립 HTML 보고서(통계 공통 + AutoML) 외부 CDN 태그 0건 검증
+    stat_rep = build_offline_html_report(
+        "오프라인 검증 보고서",
+        "<p>검증</p>",
+        fig=go.Figure(go.Scatter(x=[1, 2], y=[3, 4])),
+    )
+    assert not attr_ext_re.findall(stat_rep), "통계 HTML 보고서에 외부 CDN 태그 잔존"
+    assert not attr_ext_re.findall(sample_html_report or ""), "AutoML HTML 보고서에 외부 CDN 태그 잔존"
+
+
 def run_verification() -> None:
     print("=" * 74)
     print("🚀 [Open Minitab × AutoML] 전체 통합 무결성 · 보안 · 실엔진 검증 시작")
@@ -107,11 +180,11 @@ def run_verification() -> None:
 
     # 1. 정적 무결성 (전체 .py AST, BOM 0건, html2image 최상단 import 0건)
     n_py = _verify_static_integrity()
-    print(f"✅ [1/7] 전체 Python 파일 정적 검사 통과 ({n_py}개 파일, BOM 0건, 최상단 html2image 0건)")
+    print(f"✅ [1/8] 전체 Python 파일 정적 검사 통과 ({n_py}개 파일, BOM 0건, 최상단 html2image 0건)")
 
     # 2. 보안 & 핵심 통계/DOE 수학 검증
     _verify_security_and_stats()
-    print("✅ [2/7] 보안(XSS·Path Traversal) 및 통계 코어(VIF·McNemar·TOST·Cpk·DOE 블록) 검증 통과")
+    print("✅ [2/8] 보안(XSS·Path Traversal) 및 통계 코어(VIF·McNemar·TOST·Cpk·DOE 블록) 검증 통과")
 
     # 3. 내장 샘플 & 서버 측 Parquet 세션 캐시 검증
     from sample_data.automl_samples import SAMPLE_CATALOG, generate_sample_dataframe
@@ -125,7 +198,7 @@ def run_verification() -> None:
     sid = save_session_df(df_reg, prefix="verify")
     df_reloaded = load_session_df(sid)
     assert df_reloaded is not None and len(df_reloaded) == len(df_reg), "Parquet 세션 캐시 왕복 실패"
-    print(f"✅ [3/7] 샘플 3종(회귀 {len(df_reg)}, 이진 {len(df_bin)}, 다중 {len(df_mul)}) 및 Parquet 세션 캐시 검증 통과")
+    print(f"✅ [3/8] 샘플 3종(회귀 {len(df_reg)}, 이진 {len(df_bin)}, 다중 {len(df_mul)}) 및 Parquet 세션 캐시 검증 통과")
 
     # 4. 장치 감지, 사전 통계 진단, Advisor, ID 오탐 방지('acid') 검증
     from omt_automl.device_manager import detect_device_status, resolve_and_verify_device
@@ -151,7 +224,7 @@ def run_verification() -> None:
     diag_kr = profile_and_diagnose_dataframe(df_kr, target_col="판정")
     acid_role = next(p["role"] for p in diag_kr["column_profiles"] if p["column"] == "acid")
     assert acid_role != "id", f"'acid' 컬럼이 ID로 오탐됨: {acid_role}"
-    print(f"✅ [4/7] 장치감지({dev_auto.effective_mode}, 폴백={dev_gpu_req.fallback_triggered}), 사전진단(누수={diag_reg['leakage_suspects']}), 'acid' 오탐 방지 통과")
+    print(f"✅ [4/8] 장치감지({dev_auto.effective_mode}, 폴백={dev_gpu_req.fallback_triggered}), 사전진단(누수={diag_reg['leakage_suspects']}), 'acid' 오탐 방지 통과")
 
     # 5. 실엔진 AutoML(회귀·한글이진·다중분류·소표본·비동기 Job·CV 튜닝) 검증
     from omt_automl.registry import (
@@ -253,7 +326,7 @@ def run_verification() -> None:
         assert comp_diff.get("paired_skip_reason"), "이종 실험 대응검정 차단 실패"
 
         print(
-            f"✅ [5/7] 실엔진 AutoML 검증 통과: 회귀 R²={r2_val:.4f}({sum_reg['best_model']}), "
+            f"✅ [5/8] 실엔진 AutoML 검증 통과: 회귀 R²={r2_val:.4f}({sum_reg['best_model']}), "
             f"한글이진 positive='{art_kr.positive_class}', 다중분류 Acc={acc_mul:.4f}, 소표본(n=15) 완주"
         )
 
@@ -307,7 +380,7 @@ def run_verification() -> None:
         llm_off = generate_ai_engineering_commentary(diag_reg, sum_reg, mode_override="off", user_question="최적 온도 관리 범위는?")
         llm_gem_fb = generate_ai_engineering_commentary(diag_reg, sum_reg, mode_override="gemini", api_key_override="")
         assert llm_off["success"] and llm_gem_fb["fallback_used"]
-        print(f"✅ [6/7] 차트·역설계(회귀/다중분류)·보고서 3종(XSS/수식방어)·LLM 폴백 검증 통과")
+        print(f"✅ [6/8] 차트·역설계(회귀/다중분류)·보고서 3종(XSS/수식방어)·LLM 폴백 검증 통과")
 
         # 7. Dash 멀티페이지(19개), 레이아웃/콜백 그래프, Flask/FastAPI REST API 및 경로 비노출 검증
         import dash
@@ -344,7 +417,11 @@ def run_verification() -> None:
 
         fapi = create_fastapi_gateway(main_app.app)
         assert fapi is not None and main_app.asgi_app is not None, "FastAPI 게이트웨이 생성 실패"
-        print(f"✅ [7/7] Dash 멀티페이지({len(registered_paths)}개)·콜백 의존성·Flask/FastAPI REST API 검증 통과")
+        print(f"✅ [7/8] Dash 멀티페이지({len(registered_paths)}개)·콜백 의존성·Flask/FastAPI REST API 검증 통과")
+
+        # 8. 폐쇄망 완전 오프라인(외부 CDN 0건) 정적·동적 검증
+        _verify_offline_zero_cdn(main_app, html_rep)
+        print("✅ [8/8] 폐쇄망 완전 오프라인(외부 CDN 0건 · 로컬 Bootstrap/Swagger UI · 보고서 독립성) 검증 통과")
     finally:
         # 검증용 임시 실험 자동 정리
         for eid in created_exp_ids:
@@ -354,7 +431,7 @@ def run_verification() -> None:
                 pass
 
     print("=" * 74)
-    print("🎉 Open Minitab × AutoML 전체 7단계 무결성 검증 100% 통과!")
+    print("🎉 Open Minitab × AutoML 전체 8단계 무결성 검증 100% 통과!")
     print("=" * 74)
 
 

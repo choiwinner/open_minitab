@@ -387,7 +387,7 @@ def build_standalone_html_report(
         fig_html = pio.to_html(
             fig,
             full_html=False,
-            include_plotlyjs=("inline" if first_chart else False),
+            include_plotlyjs=(True if first_chart else False),
             config={"responsive": True, "displaylogo": False},
         )
         first_chart = False
